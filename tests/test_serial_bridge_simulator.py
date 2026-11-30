@@ -142,13 +142,13 @@ class TlvCodecTests(unittest.TestCase):
                      sim.field_binary64(0x02, 55.0)])] + [
                 (struct_type, [sim.field_u8(0x01, struct_type & 1)])
                 for struct_type in range(0x61, 0x6A)
-            ]
+            ] + [(0x08, [sim.field_text(0x01, "C")])]
         )
         decoded = sim.decode_tlv_frame(snapshot)
         self.assertEqual(decoded.command, sim.TLV_CMD_SNAPSHOT)
         self.assertEqual(
             [segment.struct_type for segment in decoded.segments],
-            [0x05, *range(0x61, 0x6A)],
+            [0x05, *range(0x61, 0x6A), 0x08],
         )
         with self.assertRaises(sim.ProtocolError):
             sim.decode_bootstrap_result(snapshot)

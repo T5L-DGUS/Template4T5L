@@ -43,6 +43,13 @@ void Humidifier_On(void) { ++other_controls; }
 void Humidifier_Off(uint8_t automatic) { (void)automatic; ++other_controls; }
 void InWind_On(uint16_t value) { (void)value; ++other_controls; }
 void InWind_Off(void) { ++other_controls; }
+void Reset_Filter(uint8_t month) { (void)month; ++other_controls; }
+void Set_Sys_Temperature_Unit(uint16_t unit) { (void)unit; ++other_controls; }
+void Set_Sys_Display(uint8_t b, uint8_t t, uint8_t m)
+{ (void)b; (void)t; (void)m; ++other_controls; }
+void Set_Sys_Volume(uint8_t volume) { (void)volume; ++other_controls; }
+void Set_Sys_Language(uint16_t language) { (void)language; ++other_controls; }
+void Set_Sys_Local_Password_Enabled(uint8_t enabled) { (void)enabled; ++other_controls; }
 void Send_Cmd_Ctrl(uint16_t address, uint16_t value)
 {
     assert(command_count < 32);

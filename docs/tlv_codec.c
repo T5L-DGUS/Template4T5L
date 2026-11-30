@@ -433,11 +433,12 @@ static const TlvFieldDesc actuator_inlet_fan_fields[] = {
 #define INLET_FAN_FIELD_COUNT (sizeof(actuator_inlet_fan_fields) / sizeof(actuator_inlet_fan_fields[0]))
 
 /* ---- 54.6.9 ActuatorFilter ----
- * 例: {life=80%, need_replace=0}
- *     → 01 00 01 50 02 00 01 00 (8B) */
+ * 例: {life=80%, need_replace=0, period_months=3}
+ *     → 01 00 01 50 02 00 01 00 03 00 01 03 (12B) */
 static const TlvFieldDesc actuator_filter_fields[] = {
     { TLV_TAG_FILTER_LIFE_PERCENT, TLV_FIELD_U8, offsetof(ActuatorFilter, life_percent), 0 },
     { TLV_TAG_FILTER_NEED_REPLACE, TLV_FIELD_U8, offsetof(ActuatorFilter, need_replace), 0 },
+    { TLV_TAG_FILTER_PERIOD_MONTHS, TLV_FIELD_U8, offsetof(ActuatorFilter, period_months), 0 },
 };
 #define FILTER_FIELD_COUNT (sizeof(actuator_filter_fields) / sizeof(actuator_filter_fields[0]))
 
@@ -455,14 +456,6 @@ static const TlvFieldDesc camera_state_fields[] = {
     { TLV_TAG_LAST_ERROR_CODE,   TLV_FIELD_STR,    offsetof(CameraState, last_error_code),   sizeof(((CameraState*)0)->last_error_code) },
 };
 #define CAMERA_STATE_FIELD_COUNT (sizeof(camera_state_fields) / sizeof(camera_state_fields[0]))
-
-/* ---- 54.8.1 DisplaySettings ---- */
-static const TlvFieldDesc display_settings_fields[] = {
-    { TLV_TAG_DISP_BRIGHTNESS,     TLV_FIELD_U8, offsetof(DisplaySettings, brightness_percent),     0 },
-    { TLV_TAG_DISP_SCREEN_TIMEOUT, TLV_FIELD_U8, offsetof(DisplaySettings, screen_timeout_minutes), 0 },
-    { TLV_TAG_DISP_SCREEN_MODE,    TLV_FIELD_U8, offsetof(DisplaySettings, screen_mode),            0 },
-};
-#define DISPLAY_SETTINGS_FIELD_COUNT (sizeof(display_settings_fields) / sizeof(display_settings_fields[0]))
 
 /* ---- 54.9 FirmwareState ----
  * 例: {fw="2.1.0", hw="R1", config_ver=5}
@@ -610,11 +603,6 @@ int camera_state_tlv_pack(const CameraState *s, uint8_t *buf, int buf_size)
 int camera_state_tlv_unpack(CameraState *s, const uint8_t *buf, int buf_size)
     { memset(s, 0, sizeof(*s)); return tlv_generic_unpack(s, camera_state_fields, CAMERA_STATE_FIELD_COUNT, buf, buf_size); }
 
-int display_settings_tlv_pack(const DisplaySettings *s, uint8_t *buf, int buf_size)
-    { return tlv_generic_pack(s, display_settings_fields, DISPLAY_SETTINGS_FIELD_COUNT, buf, buf_size); }
-int display_settings_tlv_unpack(DisplaySettings *s, const uint8_t *buf, int buf_size)
-    { memset(s, 0, sizeof(*s)); return tlv_generic_unpack(s, display_settings_fields, DISPLAY_SETTINGS_FIELD_COUNT, buf, buf_size); }
-
 int firmware_state_tlv_pack(const FirmwareState *s, uint8_t *buf, int buf_size)
     { return tlv_generic_pack(s, firmware_state_fields, FIRMWARE_STATE_FIELD_COUNT, buf, buf_size); }
 int firmware_state_tlv_unpack(FirmwareState *s, const uint8_t *buf, int buf_size)
@@ -727,82 +715,190 @@ int actuator_state_tlv_unpack(ActuatorState *s, const uint8_t *buf, int buf_size
     return offset;
 }
 
-/* ---- 54.8 SettingsState (含嵌套 DisplaySettings) ---- */
+/* ---- 54.8 SettingsState: 校验完整后提交, 记录字段存在性供部分更新使用 ---- */
+
+static int settings_language_valid(const char *language)
+{
+    return language[5] == '\0' &&
+        (memcmp(language, "zh-CN", 5) == 0 || memcmp(language, "ja-JP", 5) == 0 ||
+         memcmp(language, "ko-KR", 5) == 0 || memcmp(language, "en-US", 5) == 0);
+}
+
+static int display_settings_value_valid(uint8_t tag, int value)
+{
+    switch (tag) {
+    case TLV_TAG_DISP_BRIGHTNESS: return value >= 0 && value <= 100;
+    case TLV_TAG_DISP_SCREEN_TIMEOUT: return value == 5 || value == 10 || value == 15;
+    case TLV_TAG_DISP_SCREEN_MODE: return value == 0 || value == 1;
+    default: return 0;
+    }
+}
+
+static int display_settings_pack_selected(const DisplaySettings *s, uint8_t fields,
+                                          uint8_t *buf, int buf_size)
+{
+    if (!s || !buf || buf_size < 0 || (fields & ~TLV_DISPLAY_ALL)) return -1;
+    const int values[] = {s->brightness_percent, s->screen_timeout_minutes, s->screen_mode};
+    int total = 0;
+    for (uint8_t tag = 1; tag <= 3; ++tag) {
+        if (!(fields & (1U << (tag - 1)))) continue;
+        if (!display_settings_value_valid(tag, values[tag - 1])) return -1;
+        int ret = tlv_put_u8(buf + total, buf_size - total, tag, (uint8_t)values[tag - 1]);
+        if (ret < 0) return -1;
+        total += ret;
+    }
+    return total;
+}
+
+static int display_settings_unpack_fields(DisplaySettings *s, uint8_t *fields,
+                                          const uint8_t *buf, int buf_size)
+{
+    if (!s || !fields || !buf || buf_size < 0) return -1;
+    DisplaySettings parsed = {0};
+    uint8_t present = 0;
+    int offset = 0;
+    while (offset < buf_size) {
+        uint8_t tag, *value;
+        uint16_t length;
+        int consumed = tlv_next(buf + offset, buf_size - offset, &tag, &value, &length);
+        if (consumed < 0) return -1;
+        if (tag >= 1 && tag <= 3) {
+            uint8_t bit = (uint8_t)(1U << (tag - 1));
+            if ((present & bit) || length != 1 || !display_settings_value_valid(tag, value[0])) return -1;
+            if (tag == TLV_TAG_DISP_BRIGHTNESS) parsed.brightness_percent = value[0];
+            else if (tag == TLV_TAG_DISP_SCREEN_TIMEOUT) parsed.screen_timeout_minutes = value[0];
+            else parsed.screen_mode = (ScreenMode)value[0];
+            present |= bit;
+        }
+        offset += consumed;
+    }
+    *s = parsed;
+    *fields = present;
+    return offset;
+}
+
+int display_settings_tlv_pack(const DisplaySettings *s, uint8_t *buf, int buf_size)
+{
+    return display_settings_pack_selected(s, TLV_DISPLAY_ALL, buf, buf_size);
+}
+
+int display_settings_tlv_unpack(DisplaySettings *s, const uint8_t *buf, int buf_size)
+{
+    uint8_t fields;
+    return display_settings_unpack_fields(s, &fields, buf, buf_size);
+}
+
+int settings_state_tlv_pack_selected(const SettingsState *s, uint8_t *buf, int buf_size)
+{
+    if (!s || !buf || buf_size < 0 || (s->fields_present & ~TLV_SETTINGS_ALL) ||
+        (s->display_fields_present & ~TLV_DISPLAY_ALL)) return -1;
+    int total = 0, ret;
+    uint8_t tmp[12];
+    if (s->fields_present & TLV_SETTINGS_TEMP_UNIT) {
+        if ((s->temperature_unit[0] != 'C' && s->temperature_unit[0] != 'F') ||
+            s->temperature_unit[1] != '\0') return -1;
+        ret = tlv_put(buf + total, buf_size - total, TLV_TAG_TEMP_UNIT,
+                      (const uint8_t *)s->temperature_unit, 1);
+        if (ret < 0) return -1;
+        total += ret;
+    }
+    if (s->fields_present & TLV_SETTINGS_DISPLAY) {
+        ret = display_settings_pack_selected(&s->display, s->display_fields_present, tmp, sizeof(tmp));
+        if (ret < 0) return -1;
+        ret = tlv_put(buf + total, buf_size - total, TLV_TAG_DISPLAY, tmp, (uint16_t)ret);
+        if (ret < 0) return -1;
+        total += ret;
+    }
+    if (s->fields_present & TLV_SETTINGS_VOLUME) {
+        if (s->volume_percent < 0 || s->volume_percent > 100) return -1;
+        ret = tlv_put_u8(buf + total, buf_size - total, TLV_TAG_VOLUME_PERCENT, (uint8_t)s->volume_percent);
+        if (ret < 0) return -1;
+        total += ret;
+    }
+    if (s->fields_present & TLV_SETTINGS_LANGUAGE) {
+        if (!settings_language_valid(s->language)) return -1;
+        ret = tlv_put(buf + total, buf_size - total, TLV_TAG_LANGUAGE, (const uint8_t *)s->language, 5);
+        if (ret < 0) return -1;
+        total += ret;
+    }
+    if (s->fields_present & TLV_SETTINGS_LOCAL_PASSWORD) {
+        if (s->local_password_enabled != 0 && s->local_password_enabled != 1) return -1;
+        ret = tlv_put_u8(buf + total, buf_size - total, TLV_TAG_LOCAL_PASSWORD, (uint8_t)s->local_password_enabled);
+        if (ret < 0) return -1;
+        total += ret;
+    }
+    return total;
+}
 
 int settings_state_tlv_pack(const SettingsState *s, uint8_t *buf, int buf_size)
 {
-    if (!s || !buf || buf_size < 0) return -1;
-    int total = 0, ret;
-    uint8_t tmp[128];
-
-    ret = tlv_put_str(buf + total, buf_size - total, TLV_TAG_TEMP_UNIT,
-                      s->temperature_unit);
-    if (ret < 0) return -1; total += ret;
-
-    ret = display_settings_tlv_pack(&s->display, tmp, sizeof(tmp));
-    if (ret < 0) return -1;
-    ret = tlv_put_bytes(buf + total, buf_size - total, TLV_TAG_DISPLAY,
-                        tmp, (uint16_t)ret);
-    if (ret < 0) return -1; total += ret;
-
-    ret = tlv_put_u8(buf + total, buf_size - total, TLV_TAG_VOLUME_PERCENT,
-                     (uint8_t)s->volume_percent);
-    if (ret < 0) return -1; total += ret;
-
-    ret = tlv_put_str(buf + total, buf_size - total, TLV_TAG_LANGUAGE, s->language);
-    if (ret < 0) return -1; total += ret;
-
-    ret = tlv_put_u8(buf + total, buf_size - total, TLV_TAG_LOCAL_PASSWORD,
-                     (uint8_t)s->local_password_enabled);
-    if (ret < 0) return -1; total += ret;
-
-    return total;
+    if (!s) return -1;
+    SettingsState complete = *s;
+    complete.fields_present = TLV_SETTINGS_ALL;
+    complete.display_fields_present = TLV_DISPLAY_ALL;
+    return settings_state_tlv_pack_selected(&complete, buf, buf_size);
 }
 
 int settings_state_tlv_unpack(SettingsState *s, const uint8_t *buf, int buf_size)
 {
     if (!s || !buf || buf_size < 0) return -1;
-    memset(s, 0, sizeof(*s));
-    int offset = 0, consumed;
-
+    SettingsState parsed = {0};
+    parsed.struct_type = TLV_STRUCT_SETTINGS;
+    int offset = 0;
     while (offset < buf_size) {
-        uint8_t tag = buf[offset];
-        switch (tag) {
-        case TLV_TAG_TEMP_UNIT:
-            consumed = tlv_read_str(buf + offset, buf_size - offset,
-                                    TLV_TAG_TEMP_UNIT,
-                                    s->temperature_unit, sizeof(s->temperature_unit));
-            if (consumed < 0) return -1; offset += consumed; break;
-        case TLV_TAG_DISPLAY: {
-            const uint8_t *nested;
-            uint16_t nested_len;
-            consumed = tlv_read_nested(buf + offset, buf_size - offset,
-                                       TLV_TAG_DISPLAY, &nested, &nested_len);
-            if (consumed < 0) return -1;
-            display_settings_tlv_unpack(&s->display, nested, nested_len);
-            offset += consumed; break;
+        uint8_t tag, *value;
+        uint16_t length;
+        int consumed = tlv_next(buf + offset, buf_size - offset, &tag, &value, &length);
+        if (consumed < 0) return -1;
+        if (tag >= 1 && tag <= 5) {
+            uint8_t bit = (uint8_t)(1U << (tag - 1));
+            if (parsed.fields_present & bit) return -1;
+            switch (tag) {
+            case TLV_TAG_TEMP_UNIT:
+                if (length != 1 || (value[0] != 'C' && value[0] != 'F')) return -1;
+                parsed.temperature_unit[0] = (char)value[0];
+                break;
+            case TLV_TAG_DISPLAY:
+                if (display_settings_unpack_fields(&parsed.display, &parsed.display_fields_present,
+                                                   value, length) < 0) return -1;
+                break;
+            case TLV_TAG_VOLUME_PERCENT:
+                if (length != 1 || value[0] > 100) return -1;
+                parsed.volume_percent = value[0];
+                break;
+            case TLV_TAG_LANGUAGE:
+                if (length != 5) return -1;
+                memcpy(parsed.language, value, 5);
+                if (!settings_language_valid(parsed.language)) return -1;
+                break;
+            case TLV_TAG_LOCAL_PASSWORD:
+                if (length != 1 || value[0] > 1) return -1;
+                parsed.local_password_enabled = value[0];
+                break;
+            }
+            parsed.fields_present |= bit;
         }
-        case TLV_TAG_VOLUME_PERCENT: {
-            uint8_t v; consumed = tlv_read_u8(buf + offset, buf_size - offset,
-                                              TLV_TAG_VOLUME_PERCENT, &v);
-            if (consumed < 0) return -1;
-            s->volume_percent = (int)v; offset += consumed; break;
-        }
-        case TLV_TAG_LANGUAGE:
-            consumed = tlv_read_str(buf + offset, buf_size - offset,
-                                    TLV_TAG_LANGUAGE,
-                                    s->language, sizeof(s->language));
-            if (consumed < 0) return -1; offset += consumed; break;
-        case TLV_TAG_LOCAL_PASSWORD: {
-            uint8_t v; consumed = tlv_read_u8(buf + offset, buf_size - offset,
-                                              TLV_TAG_LOCAL_PASSWORD, &v);
-            if (consumed < 0) return -1;
-            s->local_password_enabled = (int)v; offset += consumed; break;
-        }
-        default:
-            consumed = tlv_skip(buf + offset, buf_size - offset);
-            if (consumed < 0) return -1; offset += consumed; break;
-        }
+        offset += consumed;
     }
+    *s = parsed;
     return offset;
+}
+
+void settings_state_merge(SettingsState *state, const SettingsState *patch)
+{
+    if (!state || !patch) return;
+    uint8_t fields = patch->fields_present;
+    if (fields & TLV_SETTINGS_TEMP_UNIT) memcpy(state->temperature_unit, patch->temperature_unit, sizeof(state->temperature_unit));
+    if (fields & TLV_SETTINGS_DISPLAY) {
+        uint8_t display = patch->display_fields_present;
+        if (display & TLV_DISPLAY_BRIGHTNESS) state->display.brightness_percent = patch->display.brightness_percent;
+        if (display & TLV_DISPLAY_TIMEOUT) state->display.screen_timeout_minutes = patch->display.screen_timeout_minutes;
+        if (display & TLV_DISPLAY_MODE) state->display.screen_mode = patch->display.screen_mode;
+        state->display_fields_present |= display;
+    }
+    if (fields & TLV_SETTINGS_VOLUME) state->volume_percent = patch->volume_percent;
+    if (fields & TLV_SETTINGS_LANGUAGE) memcpy(state->language, patch->language, sizeof(state->language));
+    if (fields & TLV_SETTINGS_LOCAL_PASSWORD) state->local_password_enabled = patch->local_password_enabled;
+    state->fields_present |= fields;
+    state->struct_type = TLV_STRUCT_SETTINGS;
 }

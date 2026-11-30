@@ -349,8 +349,9 @@ typedef struct
     uint16_t temp_uint;   //温度单位 1=°C   2=°F
     uint16_t volume;      //音量
     uint16_t screen_mode; // 1屏保  2息屏 3无
-    uint16_t language; //1中文  2英文  3韩文  4日语
+    uint16_t language; /* 1中文 2日语 3韩语 4英语 */
     uint8_t passwd[7];
+    uint8_t local_password_enabled; /* 0免密码 1校验屏幕操作密码 */
     uint8_t save_flag;
     uint16_t save_interval_times;
 } SYS_CONFIG;
@@ -476,6 +477,7 @@ void Set_Sys_Display(uint8_t brightness_percent,uint8_t screen_timeout_minutes,u
 void Set_Sys_Temperature_Unit(uint16_t Unit);
 void Set_Sys_Language(uint16_t language_tpye);
 void Set_Sys_Volume(uint8_t volume);
+void Set_Sys_Local_Password_Enabled(uint8_t enabled);
 uint8_t Set_Sys_Password(uint8_t* old_passwd,uint8_t* new_passwd,uint8_t* confirm_passwd);
 
 

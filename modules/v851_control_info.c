@@ -47,10 +47,14 @@ uint8_t V851ControlInfoReportStructType(uint8_t report_index)
         return V851_TLV_STRUCT_ENVIRONMENT;
     }
     if((report_index >= V851_CONTROL_ACTUATOR_BASE_INDEX) &&
-       (report_index < V851_CONTROL_COUNT))
+       (report_index < V851_CONTROL_SETTINGS_INDEX))
     {
         return (uint8_t)(V851_TLV_STRUCT_EXHAUST + report_index -
                          V851_CONTROL_ACTUATOR_BASE_INDEX);
+    }
+    if(report_index == V851_CONTROL_SETTINGS_INDEX)
+    {
+        return V851_TLV_STRUCT_SETTINGS;
     }
     return 0U;
 }
@@ -124,6 +128,8 @@ static uint32_t V851ControlInfoReportAddress(uint8_t struct_type)
             return V851_CONTROL_REPORT_INLET_FAN_ADDR;
         case V851_TLV_STRUCT_FILTER:
             return V851_CONTROL_REPORT_FILTER_ADDR;
+        case V851_TLV_STRUCT_SETTINGS:
+            return V851_CONTROL_REPORT_SETTINGS_ADDR;
         default:
             return 0UL;
     }
@@ -133,6 +139,8 @@ static uint8_t V851ControlInfoReportWords(uint8_t struct_type)
 {
     switch(struct_type)
     {
+        case V851_TLV_STRUCT_SETTINGS:
+            return 7U;
         case V851_TLV_STRUCT_ENVIRONMENT:
             return 3U;
         case V851_TLV_STRUCT_HUMIDIFIER:
@@ -143,10 +151,10 @@ static uint8_t V851ControlInfoReportWords(uint8_t struct_type)
             return 4U;
         case V851_TLV_STRUCT_LIGHT:
         case V851_TLV_STRUCT_INLET_FAN:
+        case V851_TLV_STRUCT_FILTER:
             return 3U;
         case V851_TLV_STRUCT_ANION:
         case V851_TLV_STRUCT_PLASMA:
-        case V851_TLV_STRUCT_FILTER:
             return 2U;
         default:
             return 0U;
@@ -490,12 +498,132 @@ static uint8_t V851ControlInfoMapWritableField(uint8_t struct_type,
             {
                 if((field->length != 1U) || (field->value[0] > 1U)) return 0U;
             }
+            else if(field->tag == V851_TLV_TAG_FILTER_PERIOD_MONTHS)
+            {
+                if((field->length != 1U) || (field->value[0] < 1U) ||
+                   (field->value[0] > 3U)) return 0U;
+                *mapped_bit = V851_CONTROL_MAPPED_TERTIARY;
+                *mapped_value = field->value[0];
+            }
             break;
 
         default:
             return 0U;
     }
     return 1U;
+}
+
+/* The screen resource banks use 1=Chinese, 2=Japanese, 3=Korean, 4=English. */
+static const char code v851_settings_languages[4][5] = {
+    {'z','h','-','C','N'}, {'j','a','-','J','P'},
+    {'k','o','-','K','R'}, {'e','n','-','U','S'}
+};
+
+/* Values use native screen codes: unit 1/2, timeout 1/2/3, mode 1/2. */
+static uint8_t V851SettingsParse(const uint8_t *bytes, uint16_t length,
+                                  uint8_t *values, uint8_t *mask)
+{
+    V851TlvFieldCursor cursor, nested_cursor;
+    V851TlvField field, nested;
+    V851TlvIterResult result, nested_result;
+    uint8_t index, value, bit_mask;
+
+    *mask = 0U;
+    V851TlvFieldCursorInit(&cursor, bytes, length);
+    while((result = V851TlvFieldNext(&cursor, &field)) == V851_TLV_ITER_FIELD)
+    {
+        if(field.tag == V851_TLV_TAG_DISPLAY)
+        {
+            if((*mask & 0x80U) != 0U) return 0U;
+            *mask |= 0x80U;
+            V851TlvFieldCursorInit(&nested_cursor, field.value, field.length);
+            while((nested_result = V851TlvFieldNext(&nested_cursor, &nested)) ==
+                  V851_TLV_ITER_FIELD)
+            {
+                index = nested.tag;
+                if((index < 1U) || (index > 3U)) continue;
+                if(nested.length != 1U) return 0U;
+                value = nested.value[0];
+                if(index == V851_TLV_TAG_DISP_BRIGHTNESS)
+                {
+                    if(value > 100U) return 0U;
+                }
+                else if(index == V851_TLV_TAG_DISP_SCREEN_TIMEOUT)
+                {
+                    if((value != 5U) && (value != 10U) && (value != 15U)) return 0U;
+                    value /= 5U;
+                }
+                else
+                {
+                    if(value > 1U) return 0U;
+                    ++value;
+                }
+                bit_mask = (uint8_t)(1U << index);
+                if((*mask & bit_mask) != 0U) return 0U;
+                *mask |= bit_mask;
+                values[index] = value;
+            }
+            if(nested_result != V851_TLV_ITER_END) return 0U;
+            continue;
+        }
+        if(field.tag == V851_TLV_TAG_LANGUAGE)
+        {
+            if(field.length != 5U) return 0U;
+            for(value = 0U; value < 4U; ++value)
+            {
+                if(memcmp(field.value, v851_settings_languages[value], 5U) == 0) break;
+            }
+            if(value == 4U) return 0U;
+            ++value;
+            index = 5U;
+        }
+        else if((field.tag == V851_TLV_TAG_TEMP_UNIT) ||
+                (field.tag == V851_TLV_TAG_VOLUME_PERCENT) ||
+                (field.tag == V851_TLV_TAG_LOCAL_PASSWORD))
+        {
+            if(field.length != 1U) return 0U;
+            value = field.value[0];
+            if(field.tag == V851_TLV_TAG_TEMP_UNIT)
+            {
+                if((value != 'C') && (value != 'F')) return 0U;
+                value = (value == 'C') ? 1U : 2U;
+                index = 0U;
+            }
+            else if(field.tag == V851_TLV_TAG_VOLUME_PERCENT)
+            {
+                if(value > 100U) return 0U;
+                index = 4U;
+            }
+            else
+            {
+                if(value > 1U) return 0U;
+                index = 6U;
+            }
+        }
+        else continue;
+        bit_mask = (uint8_t)(1U << index);
+        if((*mask & bit_mask) != 0U) return 0U;
+        *mask |= bit_mask;
+        values[index] = value;
+    }
+    return (uint8_t)(result == V851_TLV_ITER_END);
+}
+
+static uint8_t V851SettingsApply(const uint8_t *bytes, uint16_t length)
+{
+    uint8_t values[7], mask;
+
+    values[1] = G_Device_Ctrl.Cfg.ligth_value;
+    values[2] = (uint8_t)G_Device_Ctrl.Cfg.off_display_time_min;
+    values[3] = (uint8_t)G_Device_Ctrl.Cfg.screen_mode;
+    if(V851SettingsParse(bytes, length, values, &mask) == 0U) return 0U;
+    if((mask & 0x01U) != 0U) Set_Sys_Temperature_Unit(values[0]);
+    if((mask & 0x0EU) != 0U)
+        Set_Sys_Display(values[1], (uint8_t)(values[2] * 5U), values[3]);
+    if((mask & 0x10U) != 0U) Set_Sys_Volume(values[4]);
+    if((mask & 0x20U) != 0U) Set_Sys_Language(values[5]);
+    if((mask & 0x40U) != 0U) Set_Sys_Local_Password_Enabled(values[6]);
+    return (uint8_t)((mask & 0x7FU) != 0U);
 }
 
 uint8_t V851ControlInfoValidateSegment(uint8_t struct_type,
@@ -508,6 +636,12 @@ uint8_t V851ControlInfoValidateSegment(uint8_t struct_type,
     uint8_t mapped_mask;
     uint8_t mapped_bit;
     uint16_t mapped_value;
+    uint8_t settings[7];
+
+    if(struct_type == V851_TLV_STRUCT_SETTINGS)
+    {
+        return V851SettingsParse(field_bytes, length, settings, &mapped_mask);
+    }
 
     if((field_bytes == NULL) ||
        ((V851ControlInfoIndex(struct_type) == 0xFFU) &&
@@ -622,6 +756,30 @@ uint8_t V851ControlInfoApplySegment(uint8_t struct_type,
     uint16_t tertiary;
     uint32_t address;
 
+    if(struct_type == V851_TLV_STRUCT_SETTINGS)
+    {
+        return V851SettingsApply(field_bytes, length);
+    }
+
+    if(struct_type == V851_TLV_STRUCT_FILTER)
+    {
+        if(V851ControlInfoValidateSegment(struct_type, field_bytes, length) == 0U)
+        {
+            return 0U;
+        }
+        V851TlvFieldCursorInit(&cursor, field_bytes, length);
+        while(V851TlvFieldNext(&cursor, &field) == V851_TLV_ITER_FIELD)
+        {
+            /* Life and replacement flags are device state, not controls. */
+            if(field.tag == V851_TLV_TAG_FILTER_PERIOD_MONTHS)
+            {
+                Reset_Filter(field.value[0]);
+                return 1U;
+            }
+        }
+        return 0U;
+    }
+
     if(struct_type == V851_TLV_STRUCT_INDICATOR_LEDS)
     {
         if(V851ControlInfoValidateSegment(struct_type, field_bytes, length) == 0U)
@@ -722,6 +880,45 @@ static uint8_t V851ControlInfoBuildU8(uint8_t *field_buffer,
     }
     return V851TlvWriteU8(field_buffer, capacity, offset, tag,
                            (uint8_t)value);
+}
+
+static uint16_t V851SettingsBuildFields(const uint8_t *record,
+                                        uint8_t *buffer, uint16_t capacity)
+{
+    uint8_t display[12];
+    uint16_t offset, display_length, value;
+
+    offset = display_length = 0U;
+    value = V851ControlInfoReadBe16(record);
+    if((value < 1U) || (value > 2U)) return 0U;
+    if(V851TlvWriteU8(buffer, capacity, &offset, V851_TLV_TAG_TEMP_UNIT,
+                        (value == 1U) ? 'C' : 'F') == 0U) return 0U;
+    if(V851ControlInfoBuildU8(display, sizeof(display), &display_length,
+           V851_TLV_TAG_DISP_BRIGHTNESS,
+           V851ControlInfoReadBe16(record + 2U), 0U, 100U) == 0U) return 0U;
+    value = V851ControlInfoReadBe16(record + 4U);
+    if((value < 1U) || (value > 3U)) return 0U;
+    if(V851TlvWriteU8(display, sizeof(display), &display_length,
+           V851_TLV_TAG_DISP_SCREEN_TIMEOUT, (uint8_t)(value * 5U)) == 0U) return 0U;
+    value = V851ControlInfoReadBe16(record + 6U);
+    if((value < 1U) || (value > 3U)) return 0U;
+    /* Local always-on mode (3) has no wire enum; omit only that field. */
+    if((value != 3U) &&
+       (V851TlvWriteU8(display, sizeof(display), &display_length,
+           V851_TLV_TAG_DISP_SCREEN_MODE, (uint8_t)(value - 1U)) == 0U)) return 0U;
+    if(V851TlvWriteBytes(buffer, capacity, &offset, V851_TLV_TAG_DISPLAY,
+                           display, display_length) == 0U) return 0U;
+    if(V851ControlInfoBuildU8(buffer, capacity, &offset,
+           V851_TLV_TAG_VOLUME_PERCENT,
+           V851ControlInfoReadBe16(record + 8U), 0U, 100U) == 0U) return 0U;
+    value = V851ControlInfoReadBe16(record + 10U);
+    if((value < 1U) || (value > 4U)) return 0U;
+    if(V851TlvWriteBytes(buffer, capacity, &offset, V851_TLV_TAG_LANGUAGE,
+           (const uint8_t *)v851_settings_languages[value - 1U], 5U) == 0U) return 0U;
+    if(V851ControlInfoBuildU8(buffer, capacity, &offset,
+           V851_TLV_TAG_LOCAL_PASSWORD,
+           V851ControlInfoReadBe16(record + 12U), 0U, 1U) == 0U) return 0U;
+    return offset;
 }
 
 /* 将带一位小数的有符号温度转换为IEEE-754 binary64，避免依赖C51的
@@ -867,6 +1064,10 @@ uint16_t V851ControlInfoBuildFields(uint8_t struct_type,
     }
     read_dgus_vp(address, record, words);
     offset = 0U;
+    if(struct_type == V851_TLV_STRUCT_SETTINGS)
+    {
+        return V851SettingsBuildFields(record, field_buffer, capacity);
+    }
 
 #define V851_BUILD_U8(word_index, tag_value, minimum_value, maximum_value) \
     value = V851ControlInfoReadBe16(&record[(word_index) * 2U]); \
@@ -950,6 +1151,7 @@ uint16_t V851ControlInfoBuildFields(uint8_t struct_type,
         case V851_TLV_STRUCT_FILTER:
             V851_BUILD_U8(0U, V851_TLV_TAG_FILTER_LIFE_PERCENT, 0U, 100U);
             V851_BUILD_U8(1U, V851_TLV_TAG_FILTER_NEED_REPLACE, 0U, 1U);
+            V851_BUILD_U8(2U, V851_TLV_TAG_FILTER_PERIOD_MONTHS, 1U, 3U);
             break;
 
         default:

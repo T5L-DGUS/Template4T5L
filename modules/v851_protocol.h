@@ -113,6 +113,7 @@
 /* ActuatorFilter. */
 #define V851_TLV_TAG_FILTER_LIFE_PERCENT         0x01U
 #define V851_TLV_TAG_FILTER_NEED_REPLACE         0x02U
+#define V851_TLV_TAG_FILTER_PERIOD_MONTHS        0x03U
 /* CameraState. */
 #define V851_TLV_TAG_CAMERA_STATUS               0x01U
 #define V851_TLV_TAG_STREAM_STATUS               0x02U
@@ -210,6 +211,10 @@ void V851ProtocolTask(void);
 /* Latched until local init; means a peer startup notice was received, not online. */
 uint8_t V851ProtocolPeerBootReceived(void);
 void V851ProtocolRequestFactoryReport(void);
+/* Request a snapshot on the next task turn; retry until it is queued. */
+void V851ProtocolRequestFullReport(void);
+/* Report settings even when their values have not changed (e.g. password changed). */
+void V851ProtocolRequestSettingsReport(void);
 void V851ProtocolRequestFactoryReset(void);
 /* Busy until the notification has drained from UART4; not a V851 ACK. */
 uint8_t V851ProtocolFactoryResetBusy(void);
@@ -244,7 +249,7 @@ const V851BootstrapResult *V851BootstrapResultGet(void);
 /* Clear connection indicators and invalidate the cached binding/QR result. */
 void V851TlvApplicationFactoryReset(void);
 
-/* Clear Wi-Fi/MQTT indicators on startup, reset, or a 10-second RX timeout. */
+/* Clear Wi-Fi/MQTT indicators on startup, reset, or a 30-second RX timeout. */
 void V851NetworkStatusReset(void);
 void V851NetworkStatusTask(uint32_t tick);
 

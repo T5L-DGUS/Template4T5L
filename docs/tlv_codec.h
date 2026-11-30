@@ -181,7 +181,7 @@
  * + 24 字节 TLV payload → 共 33 字节
  * 一行 hex: AA 55 00 1C 35 66 00 18 01 00 01 01 02 00 08 40 3E 00 00 00 00 00 00 03 00 01 01 04 00 01 01
  *
- * ---- ActuatorFilter {life=80%, need_replace=0} ----
+ * ---- ActuatorFilter {life=80%, need_replace=0, period_months=3} ----
  * ---- 逐字段 TLV 编码 ----
  * life_percent = 80 (U8):
  *   01 00 01 50
@@ -195,25 +195,29 @@
  *   │  └─ len = 0x0001
  *   └─ tag = 0x02 (TLV_TAG_FILTER_NEED_REPLACE)
  *
- * ---- 完整 TLV 段 (struct_type 0x69) ----
- * seg_len = 0x0008 = 8 字节
+ * period_months = 3 (U8, 1/2/3 月):
+ *   03 00 01 03
+ *   └─ tag = 0x03 (TLV_TAG_FILTER_PERIOD_MONTHS), len=1, val=3
  *
- * 69 00 08
- * │  └───── seg_len = 8
+ * ---- 完整 TLV 段 (struct_type 0x69) ----
+ * seg_len = 0x000C = 12 字节
+ *
+ * 69 00 0C
+ * │  └───── seg_len = 12
  * └─ struct_type = 0x69 (ActuatorFilter)
  *
- * 01 00 01 50 02 00 01 00
+ * 01 00 01 50 02 00 01 00 03 00 01 03
  *
  * ---- 完整消息 (含帧头) ----
- * AA 55  00 0C  35  69  00 08
- * │      │      │  │   └───── seg_len = 8
+ * AA 55  00 10  35  69  00 0C
+ * │      │      │  │   └───── seg_len = 12
  * │      │      │  └─ struct_type = 0x69
  * │      │      └─ 命令字 0x35
- * │      └─ lenH|lenL = 0x000C = 12 (1+3+8, 含cmd)
+ * │      └─ lenH|lenL = 0x0010 = 16 (1+3+12, 含cmd)
  * └─ 帧头
  *
- * + 8 字节 TLV payload → 共 17 字节
- * 一行 hex: AA 55 00 0C 35 69 00 08 01 00 01 50 02 00 01 00
+ * + 12 字节 TLV payload → 共 20 字节
+ * 一行 hex: AA 55 00 10 35 69 00 0C 01 00 01 50 02 00 01 00 03 00 01 03
  *
  * ---- FirmwareState {fw="2.1.0", hw="R1", config_ver=5} ----
  * ---- 逐字段 TLV 编码 ----
@@ -564,6 +568,7 @@ int tlv_generic_unpack(void *dst, const TlvFieldDesc *fields,
 /* ---- 54.6.9 ActuatorFilter ---- */
 #define TLV_TAG_FILTER_LIFE_PERCENT     0x01
 #define TLV_TAG_FILTER_NEED_REPLACE     0x02
+#define TLV_TAG_FILTER_PERIOD_MONTHS    0x03
 
 /* ---- 54.7 CameraState ---- */
 #define TLV_TAG_CAMERA_STATUS           0x01
@@ -588,6 +593,17 @@ int tlv_generic_unpack(void *dst, const TlvFieldDesc *fields,
 #define TLV_TAG_VOLUME_PERCENT          0x03
 #define TLV_TAG_LANGUAGE                0x04
 #define TLV_TAG_LOCAL_PASSWORD          0x05
+
+#define TLV_SETTINGS_TEMP_UNIT          0x01
+#define TLV_SETTINGS_DISPLAY            0x02
+#define TLV_SETTINGS_VOLUME             0x04
+#define TLV_SETTINGS_LANGUAGE           0x08
+#define TLV_SETTINGS_LOCAL_PASSWORD     0x10
+#define TLV_SETTINGS_ALL                0x1F
+#define TLV_DISPLAY_BRIGHTNESS          0x01
+#define TLV_DISPLAY_TIMEOUT             0x02
+#define TLV_DISPLAY_MODE                0x04
+#define TLV_DISPLAY_ALL                 0x07
 
 /* ---- 54.9 FirmwareState ---- */
 #define TLV_TAG_FW_VERSION              0x01
@@ -701,6 +717,10 @@ int display_settings_tlv_unpack(DisplaySettings *s, const uint8_t *buf, int buf_
 /* ---- 54.8 SettingsState (含嵌套 DisplaySettings) ---- */
 int settings_state_tlv_pack(const SettingsState *s, uint8_t *buf, int buf_size);
 int settings_state_tlv_unpack(SettingsState *s, const uint8_t *buf, int buf_size);
+/* 仅打包 fields_present/display_fields_present 指定的字段, 严格校验取值。 */
+int settings_state_tlv_pack_selected(const SettingsState *s, uint8_t *buf, int buf_size);
+/* 将已校验的部分更新合并到缓存, 不覆盖未出现字段。 */
+void settings_state_merge(SettingsState *state, const SettingsState *patch);
 
 /* ---- 54.9 FirmwareState ---- */
 int firmware_state_tlv_pack(const FirmwareState *s, uint8_t *buf, int buf_size);

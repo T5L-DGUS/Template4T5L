@@ -30,11 +30,14 @@ class V851ActuatorWireMappingTests(unittest.TestCase):
                     sim.field_u8(5, 0)]),
             (0x68, [sim.field_u8(1, 1), sim.field_u8(2, 2),
                     sim.field_u8(3, 1)]),
-            (0x69, [sim.field_u8(1, 80), sim.field_u8(2, 0)]),
+            (0x69, [sim.field_u8(1, 80), sim.field_u8(2, 0), sim.field_u8(3, 3)]),
+            (0x08, [sim.field_text(1, "C"),
+                    sim.TlvField(2, bytes.fromhex("01 00 01 50 02 00 01 0A 03 00 01 00")),
+                    sim.field_u8(3, 60), sim.field_text(4, "zh-CN"), sim.field_u8(5, 1)]),
         ]
         frame = sim.encode_snapshot(segments)
         expected = bytes.fromhex(
-            "AA 55 00 C5 37 "
+            "AA 55 00 EF 37 "
             "05 00 16 01 00 08 40 39 4C CC CC CC CC CD "
             "02 00 08 40 4B 80 00 00 00 00 00 "
             "61 00 17 01 00 01 01 02 00 01 03 03 00 08 "
@@ -48,12 +51,14 @@ class V851ActuatorWireMappingTests(unittest.TestCase):
             "67 00 22 01 00 01 01 02 00 08 40 10 00 00 00 00 00 00 "
             "03 00 08 3F F0 00 00 00 00 00 00 04 00 01 01 05 00 01 00 "
             "68 00 0C 01 00 01 01 02 00 01 02 03 00 01 01 "
-            "69 00 08 01 00 01 50 02 00 01 00"
+            "69 00 0C 01 00 01 50 02 00 01 00 03 00 01 03 "
+            "08 00 23 01 00 01 43 02 00 0C 01 00 01 50 02 00 01 0A "
+            "03 00 01 00 03 00 01 3C 04 00 05 7A 68 2D 43 4E 05 00 01 01"
         )
         self.assertEqual(frame, expected)
         decoded = sim.decode_tlv_frame(frame)
         self.assertEqual([segment.struct_type for segment in decoded.segments],
-                         [0x05, *range(0x61, 0x6A)])
+                         [0x05, *range(0x61, 0x6A), 0x08])
 
     def test_all_vp_hour_tables_round_trip_exactly(self) -> None:
         for mapping, table in sim.VP_HOUR_TABLES.items():
@@ -102,10 +107,10 @@ class V851ActuatorFirmwareSourceTests(unittest.TestCase):
 
     def test_capacity_mask_and_per_type_word_counts_cover_all_fields(self) -> None:
         for declaration in (
-            "V851_CONTROL_COUNT                       10U",
-            "V851_CONTROL_FULL_MASK                   0x03FFU",
-            "V851_CONTROL_REPORT_MAX_WORDS            5U",
-            "V851_CONTROL_FIELD_MAX_BYTES             34U",
+            "V851_CONTROL_COUNT                       11U",
+            "V851_CONTROL_FULL_MASK                   0x07FFU",
+            "V851_CONTROL_REPORT_MAX_WORDS            7U",
+            "V851_CONTROL_FIELD_MAX_BYTES             35U",
         ):
             self.assertIn(declaration, self.control_h)
         for words in ("return 5U", "return 4U", "return 3U", "return 2U"):

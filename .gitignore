@@ -27,6 +27,15 @@
 !/docs/v851_factory_flash.md
 !/tests/v851_factory_mock.h
 !/tests/v851_factory_cases.h
+!/tests/test_v851_filter_protocol.py
+!/tests/v851_filter_harness.c
+!/tests/v851_mqtt_snapshot_harness.c
+!/tests/test_v851_cloud_filter.py
+!/tests/test_v851_cloud_settings.py
+!/tests/test_v851_settings_api.py
+!/tests/v851_settings_api_harness.c
+!/tests/test_v851_settings_protocol.py
+!/tests/v851_settings_harness.c
 
 
 # Oxygen cabin sources and reproducible build/test tools.

@@ -424,6 +424,7 @@ typedef struct _actuator_filter {
     uint8_t struct_type;                /* 类型标识: TLV_STRUCT_FILTER (0x69) */
     int life_percent;                   /* 滤芯剩余寿命 0..100 */
     int need_replace;                   /* 是否需要更换: 0/1 */
+    int period_months;                  /* 更换周期(月): 1/2/3 */
 } ActuatorFilter;
 
 /* 工厂设备信息(出厂烧录上报, 不含 mac/device_secret — mac 由 DEVICE_SN 提供, secret 由 generate_device_secret 生成) */
@@ -475,7 +476,7 @@ typedef struct _camera_state {
 /* 54.8 设备本地设置 */
 typedef struct _display_settings {
     int        brightness_percent;      /* 屏幕亮度 0..100 */
-    int        screen_timeout_minutes;  /* 屏幕超时分钟 0..60 */
+    int        screen_timeout_minutes;  /* 屏幕超时分钟: 5/10/15 */
     ScreenMode screen_mode;             /* SCREEN_SAVER / STANDBY */
 } DisplaySettings;
 
@@ -486,6 +487,8 @@ typedef struct _settings_state {
     int             volume_percent;             /* 音量 0..100 */
     char            language[16];               /* 语言标签, 如 zh-CN */
     int             local_password_enabled;     /* 是否启用本地管理密码: 0/1 */
+    uint8_t         fields_present;             /* 内部部分更新掩码, 不参与 TLV/JSON */
+    uint8_t         display_fields_present;     /* display 子字段掩码, 不参与 TLV/JSON */
 } SettingsState;
 
 /* 固件信息(§51.4 请求示例中 state.firmware) */
@@ -693,7 +696,7 @@ int command_ack_publish(struct mosquitto *mosq, const ServerCommand *cmd,
  * @return 0 成功, -1 失败 */
 int actuator_command_send_uart(uint8_t struct_type, const uint8_t *tlv_data, int data_len);
 
-/* 9 条执行器控制指令处理函数 */
+/* 10 条执行器控制指令处理函数 */
 void handle_exhaust_set(struct mosquitto *mosq, const ServerCommand *cmd);
 void handle_plasma_set(struct mosquitto *mosq, const ServerCommand *cmd);
 void handle_anion_set(struct mosquitto *mosq, const ServerCommand *cmd);
@@ -702,6 +705,7 @@ void handle_humidifier_set(struct mosquitto *mosq, const ServerCommand *cmd);
 void handle_uvb_set(struct mosquitto *mosq, const ServerCommand *cmd);
 void handle_light_set(struct mosquitto *mosq, const ServerCommand *cmd);
 void handle_inlet_fan_set(struct mosquitto *mosq, const ServerCommand *cmd);
+void handle_filter_set(struct mosquitto *mosq, const ServerCommand *cmd);
 void handle_camera_privacy_set(struct mosquitto *mosq, const ServerCommand *cmd);
 
 /* 3 条系统指令处理函数 */

@@ -40,6 +40,7 @@ static uint8_t xdata v851_state_fields[V851_CONTROL_COUNT]
 static uint16_t v851_state_dirty_mask;
 static uint32_t v851_state_scan_tick;
 static uint32_t v851_state_full_tick;
+static uint8_t v851_state_full_pending;
 
 static uint8_t v851_factory_report_pending;
 static uint8_t v851_factory_reset_pending;
@@ -333,6 +334,7 @@ uint8_t V851ProtocolSendSegments(uint8_t command,
     {
         if((command == V851_TLV_CMD_SNAPSHOT) &&
            (segments[index].struct_type != V851_TLV_STRUCT_ENVIRONMENT) &&
+           (segments[index].struct_type != V851_TLV_STRUCT_SETTINGS) &&
            ((segments[index].struct_type < V851_TLV_STRUCT_EXHAUST) ||
             (segments[index].struct_type > V851_TLV_STRUCT_FILTER)))
         {
@@ -505,6 +507,7 @@ void V851ProtocolReceiveFrame(const uint8_t *frame, uint16_t len)
         if((command == V851_TLV_CMD_PROPERTY) &&
            (((segment.struct_type >= V851_TLV_STRUCT_EXHAUST) &&
              (segment.struct_type <= V851_TLV_STRUCT_FILTER)) ||
+            (segment.struct_type == V851_TLV_STRUCT_SETTINGS) ||
             (segment.struct_type == V851_TLV_STRUCT_INDICATOR_LEDS)) &&
            (V851ControlInfoValidateSegment(segment.struct_type,
                                            segment.payload,
@@ -530,6 +533,7 @@ void V851ProtocolReceiveFrame(const uint8_t *frame, uint16_t len)
         if((command == V851_TLV_CMD_PROPERTY) &&
            (((segment.struct_type >= V851_TLV_STRUCT_EXHAUST) &&
              (segment.struct_type <= V851_TLV_STRUCT_FILTER)) ||
+            (segment.struct_type == V851_TLV_STRUCT_SETTINGS) ||
             (segment.struct_type == V851_TLV_STRUCT_INDICATOR_LEDS)))
         {
             (void)V851ControlInfoApplySegment(segment.struct_type,
@@ -604,6 +608,16 @@ uint8_t V851ProtocolFactoryResetBusy(void)
                      (v851_factory_reset_draining != 0U));
 }
 
+void V851ProtocolRequestFullReport(void)
+{
+    v851_state_full_pending = 1U;
+}
+
+void V851ProtocolRequestSettingsReport(void)
+{
+    v851_state_dirty_mask |= (uint16_t)1U << V851_CONTROL_SETTINGS_INDEX;
+}
+
 void V851ProtocolRequestFactoryReset(void)
 {
     uint8_t read_slot;
@@ -644,6 +658,7 @@ void V851ProtocolRequestFactoryReset(void)
     }
     V851WifiClearCredentials();
     V851TlvApplicationFactoryReset();
+    v851_state_full_pending = 0U;
     v851_factory_reset_pending = 1U;
 }
 
@@ -891,6 +906,21 @@ static void V851ProtocolServiceState(uint32_t tick)
         v851_state_dirty_mask |= V851ControlInfoScanChanged();
     }
 
+    /* Prefer a full baseline for a new MQTT session when it is available. */
+    if(v851_state_full_pending != 0U)
+    {
+        sent_mask = V851ProtocolQueueStateMask(V851_TLV_CMD_SNAPSHOT,
+                                                V851_CONTROL_FULL_MASK);
+        if(sent_mask == V851_CONTROL_FULL_MASK)
+        {
+            v851_state_full_pending = 0U;
+            v851_state_dirty_mask &= (uint16_t)~sent_mask;
+            v851_state_full_tick = tick;
+            return;
+        }
+        /* Keep retrying, but invalid unrelated state must not block updates. */
+    }
+
     if(v851_state_dirty_mask != 0U)
     {
         sent_mask = V851ProtocolQueueStateMask(V851_TLV_CMD_PROPERTY,
@@ -903,8 +933,9 @@ static void V851ProtocolServiceState(uint32_t tick)
     }
 
 #if v851STATE_FULL_REPORT_ENABLED
-    if((uint32_t)(tick - v851_state_full_tick) >=
-       V851_STATE_FULL_INTERVAL_MS)
+    if((v851_state_full_pending == 0U) &&
+       ((uint32_t)(tick - v851_state_full_tick) >=
+        V851_STATE_FULL_INTERVAL_MS))
     {
         sent_mask = V851ProtocolQueueStateMask(V851_TLV_CMD_SNAPSHOT,
                                                 V851_CONTROL_FULL_MASK);
@@ -968,6 +999,7 @@ void V851ProtocolInit(void)
     v851_wifi_tx_tail = 0U;
     v851_wifi_tx_count = 0U;
     v851_state_dirty_mask = 0U;
+    v851_state_full_pending = 0U;
     v851_factory_report_pending = 0U;
     v851_factory_reset_pending = 0U;
     v851_factory_reset_queued = 0U;

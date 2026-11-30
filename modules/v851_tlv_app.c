@@ -185,12 +185,14 @@ static void V851FirmwareApplySegment(const V851TlvSegment *segment)
 
 static uint32_t v851_network_status_tick;
 static uint8_t v851_network_status_active;
+static uint8_t v851_network_mqtt_connected;
 
 void V851NetworkStatusReset(void)
 {
     uint8_t zero[2] = {0U, 0U};
 
     v851_network_status_active = 0U;
+    v851_network_mqtt_connected = 0U;
     write_dgus_vp(V851_NETWORK_STATUS_VP, zero, 1U);
     write_dgus_vp(V851_MQTT_CONNECTED_VP, zero, 1U);
 }
@@ -259,7 +261,7 @@ static void V851NetworkApplySegment(const V851TlvSegment *segment)
     V851TlvField field;
     V851TlvIterResult result;
     uint16_t has_ip = 0U;
-    uint16_t mqtt_connected = 0U;
+    uint16_t mqtt_connected = v851_network_mqtt_connected;
     uint16_t status[2];
 
     V851TlvFieldCursorInit(&cursor, segment->payload, segment->length);
@@ -271,7 +273,11 @@ static void V851NetworkApplySegment(const V851TlvSegment *segment)
         }
         else if(field.tag == V851_TLV_TAG_NETWORK_MQTT_CONNECTED)
         {
-            mqtt_connected = (field.length == 1U) && (field.value[0] == 1U);
+            if((field.length != 1U) || (field.value[0] > 1U))
+            {
+                return;
+            }
+            mqtt_connected = field.value[0];
         }
     }
     if(result == V851_TLV_ITER_END)
@@ -279,6 +285,11 @@ static void V851NetworkApplySegment(const V851TlvSegment *segment)
         status[0] = has_ip ? 1U : 0U;
         status[1] = mqtt_connected ? 1U : 0U;
         write_dgus_vp(V851_NETWORK_STATUS_VP, (uint8_t *)status, 2U);
+        if((v851_network_mqtt_connected == 0U) && (mqtt_connected != 0U))
+        {
+            V851ProtocolRequestFullReport();
+        }
+        v851_network_mqtt_connected = (uint8_t)mqtt_connected;
         v851_network_status_tick = GetSysTick();
         v851_network_status_active = 1U;
     }

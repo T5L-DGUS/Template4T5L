@@ -25,7 +25,7 @@ class V851StateAndWifiTests(unittest.TestCase):
             "                                                V851_CONTROL_FULL_MASK)",
             self.protocol,
         )
-        self.assertIn("V851_CONTROL_FULL_MASK                   0x03FFU", self.control_h)
+        self.assertIn("V851_CONTROL_FULL_MASK                   0x07FFU", self.control_h)
         self.assertIn("if(sent_mask == V851_CONTROL_FULL_MASK)", self.protocol)
         self.assertIn("v851_state_full_tick = tick", self.protocol)
         self.assertNotIn("v851_state_snapshot_pending", self.protocol)
@@ -55,9 +55,14 @@ class V851StateAndWifiTests(unittest.TestCase):
         service_end = self.protocol.index("static void V851ProtocolServiceTx", service_start)
         service = self.protocol[service_start:service_end]
         local = service.index("if(v851_state_dirty_mask != 0U)")
-        full = service.index("if((uint32_t)(tick - v851_state_full_tick)")
+        full = service.index("#if v851STATE_FULL_REPORT_ENABLED")
         self.assertLess(local, full)
-        self.assertEqual(service.count("return;"), 1)
+        self.assertEqual(service.count("return;"), 2)
+
+    def test_mqtt_connection_reports_and_retries_in_production_c(self) -> None:
+        from test_v851_reset_firmware import ResetFirmwareTests
+
+        ResetFirmwareTests.run_c_harness(self, harness="v851_mqtt_snapshot_harness.c")
 
     def test_snapshot_sender_accepts_environment_and_actuator_segments(self) -> None:
         self.assertIn("command != V851_TLV_CMD_SNAPSHOT", self.protocol)

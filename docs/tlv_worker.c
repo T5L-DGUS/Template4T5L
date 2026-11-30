@@ -104,7 +104,7 @@ static int device_fault_remove(const char *code)
  *   TLV_STRUCT_CLIMATE     = 0x66  → ActuatorClimate    例: 66 00 16 01 00 01 01 02 00 08 40 3E 00 00 00 00 00 00 03 00 01 01 04 00 01 01
  *   TLV_STRUCT_HUMIDIFIER  = 0x67  → ActuatorHumidifier
  *   TLV_STRUCT_INLET_FAN   = 0x68  → ActuatorInletFan   例: 68 00 0A 01 00 01 01 02 00 01 02 03 00 01 01
- *   TLV_STRUCT_FILTER      = 0x69  → ActuatorFilter     例: 69 00 08 01 00 01 50 02 00 01 00
+ *   TLV_STRUCT_FILTER      = 0x69  → ActuatorFilter     例: 69 00 0C 01 00 01 50 02 00 01 00 03 00 01 03
  *   TLV_STRUCT_FACTORY_DEVICE = 0x6A → FactoryDeviceTlv   (出厂烧录上报, 6 个 STR 字段)
  */
 
@@ -201,8 +201,8 @@ static void print_actuator_inlet_fan(const ActuatorInletFan *s)
 
 static void print_actuator_filter(const ActuatorFilter *s)
 {
-    printf_info("[TLV] Filter: life=%d%% need_replace=%d\n",
-                s->life_percent, s->need_replace);
+    printf_info("[TLV] Filter: life=%d%% need_replace=%d period_months=%d\n",
+                s->life_percent, s->need_replace, s->period_months);
 }
 
 static void print_actuator_state(const ActuatorState *s)
@@ -221,13 +221,13 @@ static void print_actuator_state(const ActuatorState *s)
                 climate_control_status_to_str(s->climate.control_status),
                 s->climate.running);
     printf_info("[TLV] ActuatorState: humidifier(en=%d int=%.1f rh=%.1f run=%d liq=%s) "
-                "inlet(en=%d spd=%d run=%d) filter(life=%d%% repl=%d)\n",
+                "inlet(en=%d spd=%d run=%d) filter(life=%d%% repl=%d months=%d)\n",
                 s->humidifier.enabled, s->humidifier.interval_hours,
                 s->humidifier.running_hours, s->humidifier.running,
                 liquid_status_to_str(s->humidifier.liquid_status),
                 s->inlet_fan.enabled, s->inlet_fan.speed_level,
                 s->inlet_fan.running,
-                s->filter.life_percent, s->filter.need_replace);
+                s->filter.life_percent, s->filter.need_replace, s->filter.period_months);
 }
 
 static void print_camera_state(const CameraState *s)
@@ -326,6 +326,13 @@ typedef struct {
  * D5 屏通过 0x35 上报的执行器状态需要同步到 g_device_state，
  * 确保 device.snapshot 上报时使用最新实际状态而非旧值。
  * ============================================================================ */
+
+static int handle_settings_state_tlv(const void *src)
+{
+    const TlvStructUnion *u = (const TlvStructUnion *)src;
+    settings_state_merge(&g_device_state.settings, &u->settings);
+    return 0;
+}
 
 static int handle_actuator_exhaust_tlv(const void *src)
 {
@@ -610,7 +617,7 @@ static const TlvProcessor g_tlv_processors[] = {
     { TLV_STRUCT_ENVIRONMENT, (int(*)(void*,const uint8_t*,int))environment_state_tlv_unpack, (void(*)(const void*))print_environment_state, (int(*)(const void*))handle_environment_state_tlv },
     { TLV_STRUCT_ACTUATOR,    (int(*)(void*,const uint8_t*,int))actuator_state_tlv_unpack,    (void(*)(const void*))print_actuator_state,    NULL },
     { TLV_STRUCT_CAMERA,      (int(*)(void*,const uint8_t*,int))camera_state_tlv_unpack,      (void(*)(const void*))print_camera_state,      NULL },
-    { TLV_STRUCT_SETTINGS,    (int(*)(void*,const uint8_t*,int))settings_state_tlv_unpack,    (void(*)(const void*))print_settings_state,    NULL },
+    { TLV_STRUCT_SETTINGS,    (int(*)(void*,const uint8_t*,int))settings_state_tlv_unpack,    (void(*)(const void*))print_settings_state,    (int(*)(const void*))handle_settings_state_tlv },
     { TLV_STRUCT_FIRMWARE,    (int(*)(void*,const uint8_t*,int))firmware_state_tlv_unpack,    (void(*)(const void*))print_firmware_state,    NULL },
     { TLV_STRUCT_STORAGE,     (int(*)(void*,const uint8_t*,int))storage_state_tlv_unpack,     (void(*)(const void*))print_storage_state,     NULL },
     { TLV_STRUCT_EXHAUST,     (int(*)(void*,const uint8_t*,int))actuator_exhaust_tlv_unpack,  (void(*)(const void*))print_actuator_exhaust,  (int(*)(const void*))handle_actuator_exhaust_tlv },

@@ -30,7 +30,19 @@
       "id": "TLV-FILTER",
       "command": "0x35",
       "struct_type": "0x69",
-      "hex": "AA 55 00 0C 35 69 00 08 01 00 01 50 02 00 01 00"
+      "hex": "AA 55 00 10 35 69 00 0C 01 00 01 50 02 00 01 00 03 00 01 03"
+    },
+    {
+      "id": "TLV-SETTINGS",
+      "command": "0x35",
+      "struct_type": "0x08",
+      "hex": "AA 55 00 27 35 08 00 23 01 00 01 43 02 00 0C 01 00 01 50 02 00 01 0A 03 00 01 00 03 00 01 3C 04 00 05 7A 68 2D 43 4E 05 00 01 00"
+    },
+    {
+      "id": "TLV-SETTINGS-TEMP-F",
+      "command": "0x35",
+      "struct_type": "0x08",
+      "hex": "AA 55 00 08 35 08 00 04 01 00 01 46"
     },
     {
       "id": "TLV-FIRMWARE",

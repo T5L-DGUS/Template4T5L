@@ -9,6 +9,7 @@
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <errno.h>
+#include <pthread.h>
 //access、unlink函数头文件
 #include<unistd.h>
 
@@ -317,11 +318,11 @@ static void handle_video_stop_session(struct mosquitto *mosq, const ServerComman
  * 与 factory_device_result_send_uart 同模式, 但命令字为 0x35 (TLV_CMD_PROPERTY) */
 int actuator_command_send_uart(uint8_t struct_type, const uint8_t *tlv_data, int data_len)
 {
-    if (!tlv_data || data_len <= 0 || data_len > 65532) return -1;
+    if (!tlv_data || data_len <= 0 || data_len > 65531 || !queue_2_uart) return -1;
 
-    /* 结构体段 = 1B type + 2B seg_len + tlv_data */
-    int seg_total = 3 + data_len;
-    int total = 5 + seg_total;
+    /* len 包含 1B cmd + 1B type + 2B seg_len + tlv_data。 */
+    int seg_total = 4 + data_len;
+    int total = 4 + seg_total;
     char *msg = (char *)malloc(total);
     if (!msg) return -1;
 
@@ -396,7 +397,7 @@ static const char *params_get_str(const char *params_json, const char *key, cons
 }
 
 /* ============================================================================
- * 9 条执行器控制指令 handler
+ * 10 条执行器控制指令 handler
  * 每条指令流程: 解析 params → 校验 → 更新 g_device_state → TLV 打包 → 串口下发 → ACK
  *
  * 串口帧格式: AA 55 | lenH lenL | 0x35 | struct_type[1B] seg_len[2B] | tlv_payload
@@ -1016,6 +1017,33 @@ void handle_inlet_fan_set(struct mosquitto *mosq, const ServerCommand *cmd)
     command_ack_publish(mosq, cmd, "SUCCESS", NULL, NULL, NULL, CMD_ACK_ERROR_NONE);
 }
 
+/* filter.set: 只下发可写的周期, 寿命和更换标记由屏幕计算并上报。
+ * {"period_months":3} → AA 55 00 08 35 69 00 04 03 00 01 03
+ * 重复设置同一周期仍下发, 以便屏幕重置滤芯更换日期。 */
+void handle_filter_set(struct mosquitto *mosq, const ServerCommand *cmd)
+{
+    int64_t now = (int64_t)time(NULL);
+    if (cmd->data_expire_at > 0 && cmd->data_expire_at < now) {
+        command_ack_publish(mosq, cmd, "FAILED", NULL, NULL, NULL, CMD_ACK_ERROR_EXPIRED);
+        return;
+    }
+
+    double period = params_get_double(cmd->params_json, "period_months", -1.0);
+    if (period != 1.0 && period != 2.0 && period != 3.0) {
+        command_ack_publish(mosq, cmd, "FAILED", NULL, NULL, NULL, CMD_ACK_ERROR_INVALID_PARAM);
+        return;
+    }
+
+    uint8_t tlv_buf[4] = {TLV_TAG_FILTER_PERIOD_MONTHS, 0, 1, (uint8_t)period};
+    if (actuator_command_send_uart(TLV_STRUCT_FILTER, tlv_buf, sizeof(tlv_buf)) != 0) {
+        command_ack_publish(mosq, cmd, "FAILED", NULL, NULL, NULL, CMD_ACK_ERROR_BUSY);
+        return;
+    }
+    g_device_state.actuators.filter.period_months = (int)period;
+    printf_info("[ACTUATOR] filter.set: period_months=%d\n", (int)period);
+    command_ack_publish(mosq, cmd, "SUCCESS", NULL, NULL, NULL, CMD_ACK_ERROR_NONE);
+}
+
 /*
  * ---- 9. camera_privacy.set TLV 编码示例 ----
  * 输入: {enabled=1} → 隐私开启, 将 CameraState 整体打包
@@ -1151,12 +1179,12 @@ void handle_camera_privacy_set(struct mosquitto *mosq, const ServerCommand *cmd)
  *   └─ tag = 0x01 (TLV_TAG_TEMP_UNIT)
  *
  * display = {brightness=80, screen_timeout=10, screen_mode=SCREEN_SAVER(0)} (嵌套 TLV):
- *   02 00 0A 01 00 01 50 02 00 01 0A 03 00 01 00
- *   │  │     └┈┈┈┈┈┈ DisplaySettings 嵌套段 (10B)
+ *   02 00 0C 01 00 01 50 02 00 01 0A 03 00 01 00
+ *   │  │     └┈┈┈┈┈┈ DisplaySettings 嵌套段 (12B)
  *   │  │          01 00 01 50 → brightness_percent=80
  *   │  │          02 00 01 0A → screen_timeout_minutes=10
  *   │  │          03 00 01 00 → screen_mode=0 (SCREEN_SAVER)
- *   │  └─ len = 0x000A = 10
+ *   │  └─ len = 0x000C = 12
  *   └─ tag = 0x02 (TLV_TAG_DISPLAY)
  *
  * volume_percent = 60 (U8):
@@ -1184,76 +1212,125 @@ void handle_camera_privacy_set(struct mosquitto *mosq, const ServerCommand *cmd)
  * │  └───── seg_len = 35
  * └─ struct_type = 0x08 (SettingsState)
  *
- * 01 00 01 43 02 00 0A 01 00 01 50 02 00 01 0A 03 00 01 00 03 00 01 3C 04 00 05 7A 68 2D 43 4E 05 00 01 00
+ * 01 00 01 43 02 00 0C 01 00 01 50 02 00 01 0A 03 00 01 00 03 00 01 3C 04 00 05 7A 68 2D 43 4E 05 00 01 00
  *
  * ---- 完整消息 (含帧头) ----
- * AA 55  00 26  35  08  00 23
+ * AA 55  00 27  35  08  00 23
  * │      │      │  │   └───── seg_len = 0x0023 = 35
  * │      │      │  └─ struct_type = 0x08
  * │      │      └─ 命令字 0x35
- * │      └─ lenH|lenL = 0x0026 = 38 (3 + 35)
+ * │      └─ lenH|lenL = 0x0027 = 39 (1 + 3 + 35, 含cmd)
  * └─ 帧头 AA 55
  *
  * + 35 字节 TLV payload → 共 43 字节
- * 一行 hex: AA 55 00 26 35 08 00 23 01 00 01 43 02 00 0A 01 00 01 50 02 00 01 0A 03 00 01 00 03 00 01 3C 04 00 05 7A 68 2D 43 4E 05 00 01 00
+ * 一行 hex: AA 55 00 27 35 08 00 23 01 00 01 43 02 00 0C 01 00 01 50 02 00 01 0A 03 00 01 00 03 00 01 3C 04 00 05 7A 68 2D 43 4E 05 00 01 00
  */
+/* JSON 整数不能接受布尔、分数或超界值。 */
+static int settings_json_int(const cJSON *item, int minimum, int maximum, int *value)
+{
+    if (!cJSON_IsNumber(item) || !(item->valuedouble >= minimum && item->valuedouble <= maximum)) return -1;
+    int parsed = (int)item->valuedouble;
+    if ((double)parsed != item->valuedouble) return -1;
+    *value = parsed;
+    return 0;
+}
+
+static int settings_json_display(const cJSON *object, SettingsState *patch)
+{
+    if (!cJSON_IsObject(object)) return -1;
+    const cJSON *item;
+    cJSON_ArrayForEach(item, object) {
+        uint8_t bit;
+        int value;
+        if (strcmp(item->string, "brightness_percent") == 0) {
+            bit = TLV_DISPLAY_BRIGHTNESS;
+            if (settings_json_int(item, 0, 100, &value) < 0) return -1;
+            patch->display.brightness_percent = value;
+        } else if (strcmp(item->string, "screen_timeout_minutes") == 0) {
+            bit = TLV_DISPLAY_TIMEOUT;
+            if (settings_json_int(item, 5, 15, &value) < 0 || (value != 5 && value != 10 && value != 15)) return -1;
+            patch->display.screen_timeout_minutes = value;
+        } else if (strcmp(item->string, "screen_mode") == 0) {
+            bit = TLV_DISPLAY_MODE;
+            if (cJSON_IsString(item)) {
+                if (strcmp(item->valuestring, "SCREEN_SAVER") == 0) value = SCREEN_MODE_SCREEN_SAVER;
+                else if (strcmp(item->valuestring, "STANDBY") == 0) value = SCREEN_MODE_STANDBY;
+                else return -1;
+            } else if (settings_json_int(item, 0, 1, &value) < 0) return -1;
+            patch->display.screen_mode = (ScreenMode)value;
+        } else {
+            continue;
+        }
+        if (patch->display_fields_present & bit) return -1;
+        patch->display_fields_present |= bit;
+    }
+    return patch->display_fields_present ? 0 : -1;
+}
+
+static int settings_json_patch(const cJSON *object, SettingsState *patch)
+{
+    if (!cJSON_IsObject(object) || !patch) return -1;
+    memset(patch, 0, sizeof(*patch));
+    patch->struct_type = TLV_STRUCT_SETTINGS;
+    const cJSON *item;
+    cJSON_ArrayForEach(item, object) {
+        uint8_t bit;
+        if (strcmp(item->string, "temperature_unit") == 0) {
+            bit = TLV_SETTINGS_TEMP_UNIT;
+            if (!cJSON_IsString(item) ||
+                (strcmp(item->valuestring, "C") != 0 && strcmp(item->valuestring, "F") != 0)) return -1;
+            strcpy(patch->temperature_unit, item->valuestring);
+        } else if (strcmp(item->string, "display") == 0) {
+            bit = TLV_SETTINGS_DISPLAY;
+            if (settings_json_display(item, patch) < 0) return -1;
+        } else if (strcmp(item->string, "volume_percent") == 0) {
+            bit = TLV_SETTINGS_VOLUME;
+            if (settings_json_int(item, 0, 100, &patch->volume_percent) < 0) return -1;
+        } else if (strcmp(item->string, "language") == 0) {
+            bit = TLV_SETTINGS_LANGUAGE;
+            if (!cJSON_IsString(item) ||
+                (strcmp(item->valuestring, "zh-CN") != 0 && strcmp(item->valuestring, "ja-JP") != 0 &&
+                 strcmp(item->valuestring, "ko-KR") != 0 && strcmp(item->valuestring, "en-US") != 0)) return -1;
+            strcpy(patch->language, item->valuestring);
+        } else if (strcmp(item->string, "local_password_enabled") == 0) {
+            bit = TLV_SETTINGS_LOCAL_PASSWORD;
+            if (cJSON_IsBool(item)) patch->local_password_enabled = cJSON_IsTrue(item) ? 1 : 0;
+            else if (settings_json_int(item, 0, 1, &patch->local_password_enabled) < 0) return -1;
+        } else {
+            continue;
+        }
+        if (patch->fields_present & bit) return -1;
+        patch->fields_present |= bit;
+    }
+    return patch->fields_present ? 0 : -1;
+}
+
 void handle_device_settings_set(struct mosquitto *mosq, const ServerCommand *cmd)
 {
     int64_t now = (int64_t)time(NULL);
-
     if (cmd->data_expire_at > 0 && cmd->data_expire_at < now) {
         command_ack_publish(mosq, cmd, "FAILED", NULL, NULL, NULL, CMD_ACK_ERROR_EXPIRED);
         return;
     }
 
-    /* 解析 params.settings 子对象 — 拷贝到本地缓冲区, 避免后续 params_get_str
-     * 轮转覆盖该指针 (settings_json 作为后续多次 params_get_str 的输入参数) */
-    const char *settings_raw = params_get_str(cmd->params_json, "settings", NULL);
-    if (!settings_raw) {
+    cJSON *root = cJSON_Parse(cmd->params_json);
+    cJSON *settings = cJSON_GetObjectItemCaseSensitive(root, "settings");
+    SettingsState patch;
+    int parsed = settings_json_patch(settings, &patch);
+    cJSON_Delete(root);
+    uint8_t tlv_buf[35];
+    int tlv_len = parsed < 0 ? -1 : settings_state_tlv_pack_selected(&patch, tlv_buf, sizeof(tlv_buf));
+    if (tlv_len <= 0) {
         command_ack_publish(mosq, cmd, "FAILED", NULL, NULL, NULL, CMD_ACK_ERROR_INVALID_PARAM);
         return;
     }
-    char settings_buf[1024];
-    strncpy(settings_buf, settings_raw, sizeof(settings_buf) - 1);
-    settings_buf[sizeof(settings_buf) - 1] = '\0';
-    const char *settings_json = settings_buf;
-
-    /* 逐个解析 settings 字段 */
-    const char *temp_unit = params_get_str(settings_json, "temperature_unit", "");
-    if (temp_unit[0]) strncpy(g_device_state.settings.temperature_unit, temp_unit,
-                               sizeof(g_device_state.settings.temperature_unit) - 1);
-
-    const char *display_json = params_get_str(settings_json, "display", NULL);
-    if (display_json) {
-        int brightness = params_get_int(display_json, "brightness_percent", -1);
-        if (brightness >= 0) g_device_state.settings.display.brightness_percent = brightness;
-
-        int timeout = params_get_int(display_json, "screen_timeout_minutes", -1);
-        if (timeout >= 0) g_device_state.settings.display.screen_timeout_minutes = timeout;
-
-        const char *smode = params_get_str(display_json, "screen_mode", "");
-        if (smode[0]) g_device_state.settings.display.screen_mode = screen_mode_from_str(smode);
+    if (actuator_command_send_uart(TLV_STRUCT_SETTINGS, tlv_buf, tlv_len) != 0) {
+        command_ack_publish(mosq, cmd, "FAILED", NULL, NULL, NULL, CMD_ACK_ERROR_BUSY);
+        return;
     }
-
-    int volume = params_get_int(settings_json, "volume_percent", -1);
-    if (volume >= 0) g_device_state.settings.volume_percent = volume;
-
-    const char *lang = params_get_str(settings_json, "language", "");
-    if (lang[0]) strncpy(g_device_state.settings.language, lang,
-                          sizeof(g_device_state.settings.language) - 1);
-
-    /* TLV 打包 → 串口下发 */
-    uint8_t tlv_buf[512];
-    int tlv_len = settings_state_tlv_pack(&g_device_state.settings, tlv_buf, sizeof(tlv_buf));
-    if (tlv_len > 0) {
-        actuator_command_send_uart(TLV_STRUCT_SETTINGS, tlv_buf, tlv_len);
-    }
-
-    printf_info("[SYS] device_settings.set: temp_unit=%s brightness=%d timeout=%d volume=%d lang=%s\n",
-                temp_unit, g_device_state.settings.display.brightness_percent,
-                g_device_state.settings.display.screen_timeout_minutes,
-                g_device_state.settings.volume_percent,
-                g_device_state.settings.language);
+    settings_state_merge(&g_device_state.settings, &patch);
+    printf_info("[SYS] device_settings.set: fields=0x%02X display_fields=0x%02X\n",
+                patch.fields_present, patch.display_fields_present);
     command_ack_publish(mosq, cmd, "SUCCESS", NULL, NULL, NULL, CMD_ACK_ERROR_NONE);
 }
 
@@ -1269,8 +1346,8 @@ void handle_device_settings_set(struct mosquitto *mosq, const ServerCommand *cmd
  * ---- 逐字段 TLV 编码 (仅关键字段) ----
  * temperature_unit = "C" (STR, 1B):
  *   01 00 01 43
- * display = {brightness=80, timeout=10, mode=0} (嵌套 TLV, 10B):
- *   02 00 0A 01 00 01 50 02 00 01 0A 03 00 01 00
+ * display = {brightness=80, timeout=10, mode=0} (嵌套 TLV, 12B):
+ *   02 00 0C 01 00 01 50 02 00 01 0A 03 00 01 00
  * volume_percent = 60 (U8):
  *   03 00 01 3C
  * language = "zh-CN" (STR, 5B):
@@ -1288,18 +1365,18 @@ void handle_device_settings_set(struct mosquitto *mosq, const ServerCommand *cmd
  * │  └───── seg_len = 35
  * └─ struct_type = 0x08 (SettingsState)
  *
- * 01 00 01 43 02 00 0A 01 00 01 50 02 00 01 0A 03 00 01 00 03 00 01 3C 04 00 05 7A 68 2D 43 4E 05 00 01 01
+ * 01 00 01 43 02 00 0C 01 00 01 50 02 00 01 0A 03 00 01 00 03 00 01 3C 04 00 05 7A 68 2D 43 4E 05 00 01 01
  *
  * ---- 完整消息 (含帧头) ----
- * AA 55  00 26  35  08  00 23
+ * AA 55  00 27  35  08  00 23
  * │      │      │  │   └───── seg_len = 0x0023 = 35
  * │      │      │  └─ struct_type = 0x08
  * │      │      └─ 命令字 0x35
- * │      └─ lenH|lenL = 0x0026 = 38 (3 + 35)
+ * │      └─ lenH|lenL = 0x0027 = 39 (1 + 3 + 35, 含cmd)
  * └─ 帧头 AA 55
  *
  * + 35 字节 TLV payload → 共 43 字节
- * 一行 hex: AA 55 00 26 35 08 00 23 01 00 01 43 02 00 0A 01 00 01 50 02 00 01 0A 03 00 01 00 03 00 01 3C 04 00 05 7A 68 2D 43 4E 05 00 01 01
+ * 一行 hex: AA 55 00 27 35 08 00 23 01 00 01 43 02 00 0C 01 00 01 50 02 00 01 0A 03 00 01 00 03 00 01 3C 04 00 05 7A 68 2D 43 4E 05 00 01 01
  */
 void handle_device_password_set(struct mosquitto *mosq, const ServerCommand *cmd)
 {
@@ -1418,15 +1495,70 @@ void handle_ota_upgrade(struct mosquitto *mosq, const ServerCommand *cmd)
 }
 
 
+/* 保留断开/连接通知直到串口队列接收, 快速重连也必须先交付 0 再交付 1。
+ * Mosquitto 回调线程和 MQTT 工作线程都会尝试发送, 用锁保护待发状态。 */
+static pthread_mutex_t mqtt_network_status_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int mqtt_network_disconnect_pending;
+static int mqtt_network_connect_pending;
+
+static int mqtt_network_status_send_uart(int connected)
+{
+    NetworkState network = g_device_state.network;
+    uint8_t tlv_buf[128];
+    network.struct_type = TLV_STRUCT_NETWORK;
+    network.mqtt_connected = connected;
+    network.ip[0] = '\0';
+    if (_get_ip(network.ip) != 1) network.ip[0] = '\0';
+    network.ip[sizeof(network.ip) - 1] = '\0';
+    int tlv_len = network_state_tlv_pack(&network, tlv_buf, sizeof(tlv_buf));
+    if (tlv_len <= 0) return -1;
+    return actuator_command_send_uart(TLV_STRUCT_NETWORK, tlv_buf, tlv_len);
+}
+
+static void mqtt_network_status_flush_locked(void)
+{
+    if (mqtt_network_disconnect_pending) {
+        if (mqtt_network_status_send_uart(0) != 0) return;
+        mqtt_network_disconnect_pending = 0;
+    }
+    if (mqtt_network_connect_pending) {
+        if (mqtt_network_status_send_uart(1) != 0) return;
+        mqtt_network_connect_pending = 0;
+    }
+}
+
+static void mqtt_network_status_retry(void)
+{
+    pthread_mutex_lock(&mqtt_network_status_mutex);
+    mqtt_network_status_flush_locked();
+    pthread_mutex_unlock(&mqtt_network_status_mutex);
+}
+
+static void mqtt_network_status_changed(int connected)
+{
+    pthread_mutex_lock(&mqtt_network_status_mutex);
+    g_mqtt_config.mqtt_connected = connected;
+    g_device_state.network.mqtt_connected = connected;
+    g_device_state.device.online_status = connected ? ONLINE_STATUS_ONLINE : ONLINE_STATUS_OFFLINE;
+    if (connected) {
+        mqtt_network_connect_pending = 1;
+    } else {
+        mqtt_network_disconnect_pending = 1;
+        mqtt_network_connect_pending = 0;
+    }
+    mqtt_network_status_flush_locked();
+    pthread_mutex_unlock(&mqtt_network_status_mutex);
+}
+
 /* Callback called when the client receives a CONNACK message from the broker. */
 void on_connect(struct mosquitto *mosq, void *obj, int reason_code)
 {
 	printf_info("on_connect: %s\n", mosquitto_connack_string(reason_code));
 	if(reason_code != 0){
-		g_mqtt_config.mqtt_connected = 0;
+		mqtt_network_status_changed(0);
 		mosquitto_disconnect(mosq);
 	} else {
-		g_mqtt_config.mqtt_connected = 1;
+		mqtt_network_status_changed(1);
 		printf_info("MQTT connected successfully\n");
 
 		/* 订阅下行 Topic: /mcqx/device/{device_sn}/down */
@@ -1446,7 +1578,7 @@ void on_connect(struct mosquitto *mosq, void *obj, int reason_code)
 /* Callback called when the client disconnects from the broker. */
 void on_disconnect(struct mosquitto *mosq, void *obj, int reason_code)
 {
-	g_mqtt_config.mqtt_connected = 0;
+	mqtt_network_status_changed(0);
 	printf_info("on_disconnect: %s (reason_code=%d)\n", mosquitto_reason_string(reason_code), reason_code);
 }
 
@@ -1740,6 +1872,8 @@ int mqttssl_thread_task(void)
 		 */
 		while (tlv_thread_exit)
 		{
+			/* 串口队列曾满时重试连接状态通知, 不等待周期心跳。 */
+			mqtt_network_status_retry();
 			/* device.heartbeat 心跳: 每 60 秒发送一次 */
 			{
 				static time_t last_heartbeat = 0;
@@ -1866,6 +2000,8 @@ int mqttssl_thread_task(void)
 									handle_light_set(mosq, &cmd);
 								} else if (strcmp(cmd.cmd, "inlet_fan.set") == 0) {
 									handle_inlet_fan_set(mosq, &cmd);
+								} else if (strcmp(cmd.cmd, "filter.set") == 0) {
+									handle_filter_set(mosq, &cmd);
 								} else if (strcmp(cmd.cmd, "camera_privacy.set") == 0) {
 									handle_camera_privacy_set(mosq, &cmd);
 								} else if (strcmp(cmd.cmd, "device_settings.set") == 0) {
@@ -3300,6 +3436,7 @@ char *device_full_state_to_json(const DeviceFullState *state)
         cJSON *jfi = cJSON_CreateObject();
         cJSON_AddNumberToObject(jfi, "life_percent", state->actuators.filter.life_percent);
         ADD_BOOL_IF_NOT_ZERO(jfi, "need_replace", state->actuators.filter.need_replace);
+        cJSON_AddNumberToObject(jfi, "period_months", state->actuators.filter.period_months);
         cJSON_AddItemToObject(jact, "filter", jfi);
 
         cJSON_AddItemToObject(jstate, "actuators", jact);
@@ -3649,6 +3786,10 @@ int device_full_state_parse_from_json(const char *json_str, DeviceFullState *sta
             item = cJSON_GetObjectItem(jfi, "need_replace");
             if (cJSON_IsBool(item) || cJSON_IsNumber(item))
                 state->actuators.filter.need_replace = (item->valueint != 0);
+            item = cJSON_GetObjectItem(jfi, "period_months");
+            if (cJSON_IsNumber(item) &&
+                (item->valuedouble == 1.0 || item->valuedouble == 2.0 || item->valuedouble == 3.0))
+                state->actuators.filter.period_months = (int)item->valuedouble;
         }
     }
 

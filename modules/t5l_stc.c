@@ -61,6 +61,8 @@ uvb：（单独控制或单独连接端子）
 #include "uart.h"
 #include "timer.h"
 #include "string.h"
+/* Keep the complete control/settings firmware within the 64 KiB code region. */
+#pragma optimize(9, size)
 #if v851PROTOCOL_ENABLED
 #include "v851_protocol.h"
 #endif
@@ -159,6 +161,7 @@ void Dev_Init(void)
 {
     memset(&G_Device_Ctrl, 0, sizeof(G_Device_Ctrl));
     G_Device_Ctrl.dev_enable = 1;
+    G_Device_Ctrl.Cfg.local_password_enabled = 1U;
 }
 
 void Set_Input(uint8_t pageid, uint8_t sel)
@@ -1784,6 +1787,10 @@ uint8_t compare_passwd(uint8_t *buf)
 {
     uint8_t ret;
 
+    if(G_Device_Ctrl.Cfg.local_password_enabled == 0U)
+    {
+        return 1U;
+    }
     ret = check_passwd_format(buf);
     if (ret == 1)
     {
@@ -1898,15 +1905,27 @@ void UVC_Ctrl()
 }
 
 
-void Reset_Filter(uint8_t month){
-    G_Device_Ctrl.Humidifier.filter_remind_month=(uint16_t)month;
+void Reset_Filter(uint8_t month)
+{
+    uint16_t report[3];
+
+    if((month < 1U) || (month > 3U))
+    {
+        return;
+    }
+    G_Device_Ctrl.Humidifier.filter_remind_month = (uint16_t)month;
     write_dgus_vp(0x5349, (uint8_t *)&G_Device_Ctrl.Humidifier.filter_remind_month, 1);
     ET0 = 0;
     G_Device_Ctrl.Humidifier.hour = G_Device_Ctrl.Humidifier.filter_remind_month * 30 * 24; // n小时后提醒
     G_Device_Ctrl.Humidifier.sec = H_F_TIME_S;
     ET0 = 1;
+    G_Device_Ctrl.Humidifier.filter_life_percense = 100U;
     G_Device_Ctrl.Humidifier.filter_need_replace = 0;
     write_dgus_vp(0x5348, (uint8_t *)&G_Device_Ctrl.Humidifier.filter_need_replace, 1);
+    report[0] = G_Device_Ctrl.Humidifier.filter_life_percense;
+    report[1] = G_Device_Ctrl.Humidifier.filter_need_replace;
+    report[2] = G_Device_Ctrl.Humidifier.filter_remind_month;
+    write_dgus_vp(T5L_STC_REPORT_FILTER_VP, (uint8_t *)report, 3U);
     ev_pending |= EV_BIT(EV_IDX_FILTER_RESET);   /* 滤芯重置 → filter.reset 事件 */
     Start_Once_SaveData();
 }
@@ -2356,14 +2375,7 @@ void key_scanf(void)
             // 立即更新
             if (G_Device_Ctrl.Humidifier.filter_need_replace == 1)
             {
-                ET0 = 0;
-                G_Device_Ctrl.Humidifier.hour = G_Device_Ctrl.Humidifier.filter_remind_month * 30 * 24; // n小时后提醒
-                G_Device_Ctrl.Humidifier.sec = H_F_TIME_S;
-                ET0 = 1;
-                G_Device_Ctrl.Humidifier.filter_need_replace = 0;
-                write_dgus_vp(0x5348, (uint8_t *)&G_Device_Ctrl.Humidifier.filter_need_replace, 1);
-                ev_pending |= EV_BIT(EV_IDX_FILTER_RESET);   /* 滤芯重置 → filter.reset 事件 */
-                Start_Once_SaveData();
+                Reset_Filter((uint8_t)G_Device_Ctrl.Humidifier.filter_remind_month);
             }
 
             break;
@@ -2374,14 +2386,10 @@ void key_scanf(void)
         case 0x3401:
             // 滤芯设定
             read_dgus_vp(0x5349, (uint8_t *)&tmp, 1);
-            if (G_Device_Ctrl.Humidifier.filter_remind_month != tmp)
+            if ((tmp >= 1U) && (tmp <= 3U) &&
+                (G_Device_Ctrl.Humidifier.filter_remind_month != tmp))
             {
-                ET0 = 0;
-                G_Device_Ctrl.Humidifier.filter_remind_month = tmp;
-                G_Device_Ctrl.Humidifier.hour = G_Device_Ctrl.Humidifier.filter_remind_month * 30 * 24; // n小时后提醒
-                G_Device_Ctrl.Humidifier.sec = H_F_TIME_S;
-                ET0 = 1;
-                Start_Once_SaveData();
+                Reset_Filter((uint8_t)tmp);
             }
             break;
             //===============================滤芯 end================================//
@@ -2570,6 +2578,10 @@ void Set_Screen_Param(uint16_t brightness)
 {
     uint16_t tmp;
     uint8_t u8buf[2];
+    if(brightness > 100U)
+    {
+        return;
+    }
     G_Device_Ctrl.Cfg.ligth_value = (uint8_t)brightness;
     write_dgus_vp(LIGHT_ADD_SUB_VP, (uint8_t *)&brightness, 1); //%
     // 系统显示亮度范围20-100
@@ -2579,21 +2591,31 @@ void Set_Screen_Param(uint16_t brightness)
     u8buf[1] = (uint8_t)tmp;
     write_dgus_vp(0x82, (uint8_t *)&u8buf, 1); // 真实亮度
 
-    tmp = (uint16_t)(G_Device_Ctrl.Cfg.ligth_value - 20) * 4.5; // 0-50  75-180  100-360
+    tmp = (brightness > 20U) ? (brightness - 20U) * 9U / 2U : 0U;
     write_dgus_vp(LIGHT_NEEDLE_VP, (uint8_t *)&tmp, 1);         // 指针
     Start_Once_SaveData();
 }
 
-//brightness_percent:20-100
-//screen_timeout_minutes 5min  10min  15min
-//screen_mode 1:SCREEN_SAVER 2:STANDBY 3:NONE
+/* Brightness 0..100; timeout 5/10/15 min; mode 1=saver, 2=standby, 3=always on. */
 void Set_Sys_Display(uint8_t brightness_percent,uint8_t screen_timeout_minutes,uint8_t screen_mode)
 {
+    if((brightness_percent > 100U) ||
+       ((screen_timeout_minutes != 5U) && (screen_timeout_minutes != 10U) &&
+        (screen_timeout_minutes != 15U)) ||
+       (screen_mode < 1U) || (screen_mode > 3U))
+    {
+        return;
+    }
     G_Device_Ctrl.Cfg.off_display_time_min=(uint16_t)screen_timeout_minutes/5;
     write_dgus_vp(SCREEN_MIN_VP, (uint8_t *)&G_Device_Ctrl.Cfg.off_display_time_min, 1);
-    G_Device_Ctrl.Cfg.off_display_time_s =
-            SCRSAVE_ENTRY_S(G_Device_Ctrl.Cfg.off_display_time_min);
+    G_Device_Ctrl.Cfg.off_display_time_s = (screen_mode == 3U) ? 0U :
+        SCRSAVE_ENTRY_S(G_Device_Ctrl.Cfg.off_display_time_min);
 
+    if((G_Device_Ctrl.Cfg.off_display_flag & 0x10U) != 0U)
+    {
+        write_dgus_vp(0xE8, "\x00\x00", 1);
+    }
+    G_Device_Ctrl.Cfg.off_display_flag = screen_mode;
     G_Device_Ctrl.Cfg.screen_mode=(uint16_t)screen_mode;
     write_dgus_vp(SCREEN_SAVESTA_VP, (uint8_t *)&G_Device_Ctrl.Cfg.screen_mode, 1);        
 
@@ -2604,13 +2626,24 @@ void Set_Sys_Display(uint8_t brightness_percent,uint8_t screen_timeout_minutes,u
 
 void Set_Sys_Volume(uint8_t volume)
 {
-    if(volume>=0&&volume<=100){
+    uint16_t needle;
+    if(volume<=100U){
         G_Device_Ctrl.Cfg.volume=(uint16_t)volume;
         write_dgus_vp(VOLUME_ADD_SUB_VP, (uint8_t *)&G_Device_Ctrl.Cfg.volume, 1); 
+        needle = (uint16_t)volume * 18U / 5U;
+        write_dgus_vp(VOLUME_NEEDLE_VP, (uint8_t *)&needle, 1);
         Start_Once_SaveData();
     }
 }
 
+void Set_Sys_Local_Password_Enabled(uint8_t enabled)
+{
+    if(enabled <= 1U)
+    {
+        G_Device_Ctrl.Cfg.local_password_enabled = enabled;
+        Start_Once_SaveData();
+    }
+}
 
 /*================ 修改系统密码 ================
   入参：old_passwd 旧密码 / new_passwd 新密码 / confirm_passwd 确认密码
@@ -2653,6 +2686,10 @@ uint8_t Set_Sys_Password(uint8_t* old_passwd,uint8_t* new_passwd,uint8_t* confir
 
     memcpy(G_Device_Ctrl.Cfg.passwd, new_passwd, PASSWD_BTYELEN);
     Start_Once_SaveData();                      /* 掉电保存 */
+#if v851PROTOCOL_ENABLED
+    /* Password bytes are local; notify V851 even when the enable flag is unchanged. */
+    V851ProtocolRequestSettingsReport();
+#endif
     return 0U;
 }
 
@@ -2884,6 +2921,10 @@ void Sys_Cfg(void)
             write_dgus_vp(0xE8, "\x5A\x01\x00\x00", 2);
             // write_dgus_vp(0x603,"\x00\x00",1);
         }
+    }
+    else
+    {
+        page_chage = 0;
     }
 }
 
@@ -3661,6 +3702,8 @@ void Flash_DataInit(void)
         // 密码
         memcpy(&G_Device_Ctrl.Cfg.passwd[0], PASSWD, 4);
         memcpy(&databuf[16], &G_Device_Ctrl.Cfg.passwd[0], 4);
+        G_Device_Ctrl.Cfg.local_password_enabled = 1U;
+        databuf[23] = 0xA501U;
 
         // 语言
         databuf[18] = 1;
@@ -3729,7 +3772,8 @@ void Flash_DataInit(void)
         write_dgus_vp(0x5109, (uint8_t *)&G_Device_Ctrl.UVC.running_time_h, 1); // UVC
 
         // 温度单位
-        G_Device_Ctrl.Cfg.temp_uint = databuf[9];
+        /* Valid CRC does not guarantee usable settings in legacy records. */
+        G_Device_Ctrl.Cfg.temp_uint = (databuf[9] == 2U) ? 2U : 1U;
         write_dgus_vp(0x5126, (uint8_t *)&G_Device_Ctrl.Cfg.temp_uint, 1); // 温度单位
 
         if (G_Device_Ctrl.Cfg.temp_uint == 1)
@@ -3744,13 +3788,16 @@ void Flash_DataInit(void)
         }
 
         // 屏保&息屏
-        G_Device_Ctrl.Cfg.ligth_value = (uint8_t)databuf[10];
-        G_Device_Ctrl.Cfg.screen_mode = databuf[11];
-        G_Device_Ctrl.Cfg.off_display_time_min = databuf[12];
+        G_Device_Ctrl.Cfg.ligth_value =
+            (databuf[10] <= 100U) ? (uint8_t)databuf[10] : 80U;
+        G_Device_Ctrl.Cfg.screen_mode =
+            ((databuf[11] >= 1U) && (databuf[11] <= 3U)) ? databuf[11] : 1U;
+        G_Device_Ctrl.Cfg.off_display_time_min =
+            ((databuf[12] >= 1U) && (databuf[12] <= 3U)) ? databuf[12] : 1U;
         write_dgus_vp(SCREEN_MIN_VP, (uint8_t *)&G_Device_Ctrl.Cfg.off_display_time_min, 1); // 屏保&息屏
         write_dgus_vp(SCREEN_SAVESTA_VP, (uint8_t *)&G_Device_Ctrl.Cfg.screen_mode, 1);
         // 音量
-        G_Device_Ctrl.Cfg.volume = databuf[13];
+        G_Device_Ctrl.Cfg.volume = (databuf[13] <= 100U) ? databuf[13] : 50U;
         write_dgus_vp(VOLUME_ADD_SUB_VP, (uint8_t *)&G_Device_Ctrl.Cfg.volume, 1); 
 
         // 进风
@@ -3758,11 +3805,12 @@ void Flash_DataInit(void)
 
         // 密码
         memcpy(&G_Device_Ctrl.Cfg.passwd[0], &databuf[16], 4);
+        /* Only the explicit new-format off marker bypasses password checks. */
+        G_Device_Ctrl.Cfg.local_password_enabled = (databuf[23] == 0xA500U) ? 0U : 1U;
 
         // 语言
-        //  G_Device_Ctrl.Cfg.language = databuf[18];
-        //  write_dgus_vp(0x535B, (uint8_t *)&G_Device_Ctrl.Cfg.language, 1);
-        Set_Sys_Language(databuf[18]);
+        Set_Sys_Language(((databuf[18] >= 1U) && (databuf[18] <= 4U)) ?
+                            databuf[18] : 1U);
         // 滤芯提醒
         G_Device_Ctrl.Humidifier.filter_remind_month = databuf[19];
         G_Device_Ctrl.Humidifier.hour = databuf[20];
@@ -3833,6 +3881,7 @@ void Flash_SaveData()
 
     // 密码
     memcpy(&databuf[16], &G_Device_Ctrl.Cfg.passwd[0], 4);
+    databuf[23] = 0xA500U | G_Device_Ctrl.Cfg.local_password_enabled;
 
     // 语言
     databuf[18] = G_Device_Ctrl.Cfg.language;
@@ -3862,13 +3911,16 @@ void Flash_SaveData()
 void Updata_Vpdata_To_Report()
 {
     uint16_t databuf[64];
+    uint16_t filter_total_hours;
+    uint16_t filter_hours;
     databuf[0] = G_Device_Ctrl.Cfg.temp_uint;
     databuf[1] = (uint16_t)G_Device_Ctrl.Cfg.ligth_value;
     databuf[2] = G_Device_Ctrl.Cfg.off_display_time_min;
     databuf[3] = G_Device_Ctrl.Cfg.screen_mode;
     databuf[4] = G_Device_Ctrl.Cfg.volume;
     databuf[5] = G_Device_Ctrl.Cfg.language;
-    write_dgus_vp(0x3000, (uint8_t *)&databuf[0], 6);
+    databuf[6] = G_Device_Ctrl.Cfg.local_password_enabled;
+    write_dgus_vp(0x3000, (uint8_t *)&databuf[0], 7);
 
     *(float *)&databuf[0] = ((float)G_Device_Ctrl.environment.temperaturex10 / 10);
     databuf[2] = G_Device_Ctrl.environment.humidity / 10;
@@ -3941,9 +3993,31 @@ void Updata_Vpdata_To_Report()
     databuf[48] = 0;
     databuf[49] = 0;
 
+    filter_total_hours = G_Device_Ctrl.Humidifier.filter_remind_month * 720U;
+    filter_hours = G_Device_Ctrl.Humidifier.hour;
+    if((filter_total_hours == 0U) ||
+       (G_Device_Ctrl.Humidifier.filter_need_replace != 0U))
+    {
+        G_Device_Ctrl.Humidifier.filter_life_percense = 0U;
+    }
+    else if(filter_hours >= filter_total_hours)
+    {
+        G_Device_Ctrl.Humidifier.filter_life_percense = 100U;
+    }
+    else
+    {
+        G_Device_Ctrl.Humidifier.filter_life_percense =
+            (uint8_t)((uint32_t)filter_hours * 100UL / filter_total_hours);
+        /* Zero percent drives the cloud exhausted alarm; reserve it for expiry. */
+        if((filter_hours != 0U) &&
+           (G_Device_Ctrl.Humidifier.filter_life_percense == 0U))
+        {
+            G_Device_Ctrl.Humidifier.filter_life_percense = 1U;
+        }
+    }
     databuf[50] = G_Device_Ctrl.Humidifier.filter_life_percense;
     databuf[51] = G_Device_Ctrl.Humidifier.filter_need_replace;
-    databuf[52] = 0;
+    databuf[52] = G_Device_Ctrl.Humidifier.filter_remind_month;
     databuf[53] = 0;
     databuf[54] = 0;
 
@@ -4097,7 +4171,12 @@ void EventAlarmVp_Updata(void)
 void Set_Sys_Temperature_Unit(uint16_t Unit)
 {
     uint16_t tmp, temp;
+    if((Unit != 1U) && (Unit != 2U))
+    {
+        return;
+    }
     G_Device_Ctrl.Cfg.temp_uint = Unit;
+    write_dgus_vp(0x5126, (uint8_t *)&G_Device_Ctrl.Cfg.temp_uint, 1);
     if (G_Device_Ctrl.Cfg.temp_uint == 1)
     {
         tmp = (uint16_t)(45 << 8) | 0;
