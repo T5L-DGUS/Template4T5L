@@ -541,7 +541,9 @@ void UartReadFrame(UART_TYPE *uart)
                     }
                     else if((command == V851_WIFI_CMD_SCAN) ||
                             (command == V851_WIFI_CMD_CONNECT) ||
-                            (command == V851_WIFI_CMD_STATUS))
+                            (command == V851_WIFI_CMD_CONNECT_STA) ||
+                            (command == V851_WIFI_CMD_STATUS)||
+                            (command == 0x6D))
                     {
                         if((body_len < 1U) ||
                            (body_len > (V851_TLV_FRAME_MAX - 4U)))

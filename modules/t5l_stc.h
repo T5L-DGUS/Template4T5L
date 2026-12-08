@@ -350,6 +350,9 @@ typedef struct
     uint16_t volume;      //音量
     uint16_t screen_mode; // 1屏保  2息屏 3无
     uint16_t language; /* 1中文 2日语 3韩语 4英语 */
+    uint16_t wifi_sta; //0未连接  1已连接
+    uint16_t bound;//0未绑定  1已绑定
+    uint8_t popuppage_sta; //1wfii  2bound
     uint8_t passwd[7];
     uint8_t local_password_enabled; /* 0免密码 1校验屏幕操作密码 */
     uint8_t save_flag;
@@ -486,5 +489,7 @@ void Mult_Task();
 void PageFunction(void);
 void EventAlarmVp_Updata(void);   /* 事件/告警/参数写入 0x3100/0x3130/0x3200 */
 
-
+void Set_Wifi_Sta(uint16_t sta);
+void Set_Bound_Sta(uint16_t sta);
+void Updata_Popupage();
 #endif

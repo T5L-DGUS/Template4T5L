@@ -159,6 +159,7 @@ static uint8_t  inlet_fan2_err;          /* 进风机2故障（STC 0x600C != 0�
 void nor_flash_write(uint32_t addr, uint8_t *buf, uint16_t len);
 void Dev_Init(void)
 {
+    write_dgus_vp(0x5203,"\x00\xFF",1);
     memset(&G_Device_Ctrl, 0, sizeof(G_Device_Ctrl));
     G_Device_Ctrl.dev_enable = 1;
     G_Device_Ctrl.Cfg.local_password_enabled = 1U;
@@ -927,7 +928,7 @@ void T5l_Stc_UartRxProcess(uint16_t addr, uint8_t result)
                 if (G_Device_Ctrl.UVC.remind_flag == 2U)
                 {
                     G_Device_Ctrl.UVC.remind_flag = 0;
-                    write_dgus_vp(0xE8, "\x00\x00", 1);
+                    ClosePopupPage();
                 }
 
                 if (G_Device_Ctrl.UVC.lock_enable == 0U)
@@ -955,7 +956,7 @@ void T5l_Stc_UartRxProcess(uint16_t addr, uint8_t result)
                     if (G_Device_Ctrl.UVC.remind_flag != 0U)
                     {
                         G_Device_Ctrl.UVC.remind_flag = 0U;
-                        write_dgus_vp(0xE8, "\x00\x00", 1);
+                        ClosePopupPage();
                     }
                     SwitchPageById(5);
                 }
@@ -1375,8 +1376,8 @@ static void StcResyncStep(void)
 
 void T5L_Stc_Poll(void)
 {
-    static uint16_t cnt = 0;
-    cnt++;
+    // static uint16_t cnt = 0;
+    // cnt++;
     if(T5lStcServiceFactoryReset() != 0U)
     {
        
@@ -2306,7 +2307,7 @@ void key_scanf(void)
                 if (G_Device_Ctrl.UVC.lock_enable == 1U)
                 {
                     /* 仍闭锁：先弹"断锁"提示，等用户断锁后再关紫外 */
-                    write_dgus_vp(0xE8, "\x5A\x01\x00\x2D", 2); // 弹窗断锁
+                    ShowPopupPageById(45U, sysPOPUP_TOUCH_OVERLAY); // 弹窗断锁
                     G_Device_Ctrl.UVC.remind_flag = 2;
                 }
                 else
@@ -2329,7 +2330,7 @@ void key_scanf(void)
                 else
                 {
                     // 锁未使能，弹"闭锁"提示等用户上锁
-                    write_dgus_vp(0xE8, "\x5A\x01\x00\x2C", 2); // 弹窗闭锁
+                    ShowPopupPageById(44U, sysPOPUP_TOUCH_OVERLAY); // 弹窗闭锁
                     G_Device_Ctrl.UVC.remind_flag = 1;
                 }
             }
@@ -2343,7 +2344,7 @@ void key_scanf(void)
             if (G_Device_Ctrl.UVC.remind_flag != 0U)
             {
                 G_Device_Ctrl.UVC.remind_flag = 0;  // 清提示标志，避免锁检测/屏保唤醒再次弹出
-                write_dgus_vp(0xE8, "\x00\x00", 1); // 关弹窗
+                ClosePopupPage(); // 关弹窗
             }
             if (G_Device_Ctrl.UVC.enable == 0U)
             {
@@ -2527,7 +2528,18 @@ void key_scanf(void)
 #if v851PROTOCOL_ENABLED
         case 0x30A1:
             V851ProtocolRequestFactoryReport();
+            G_Device_Ctrl.Cfg.popuppage_sta=2;
+
+            if(G_Device_Ctrl.Cfg.bound){
+                ShowPopupPageById(53U, sysPOPUP_TOUCH_OVERLAY); 
+            }else{
+                ShowPopupPageById(52U, sysPOPUP_TOUCH_OVERLAY); // 弹出二维码未绑定界面（52 页）
+            }
             break;
+        
+            case 0x30A2:
+                V851ProtocolRequestFactoryReport();
+                break;    
 #endif
         case 0x3101:
             break;
@@ -2563,11 +2575,55 @@ void key_scanf(void)
             // 退出更新
 
             break;
+        case 0x5200:
+            ClosePopupPage();
+            G_Device_Ctrl.Cfg.popuppage_sta=0;
+        break;
+        case 0x5201:
+            ClosePopupPage();
+            SwitchPageById(41);
+            write_dgus_vp(0x600,"\xAA\x09",1);
+            G_Device_Ctrl.Cfg.popuppage_sta=0;
+        break;
+        case 0x5300:
+            G_Device_Ctrl.Cfg.popuppage_sta=1;
+            
+            if(G_Device_Ctrl.Cfg.wifi_sta){
+                ShowPopupPageById(55U, sysPOPUP_TOUCH_OVERLAY); 
+            }else{
+                ShowPopupPageById(54U, sysPOPUP_TOUCH_OVERLAY); // 弹出二维码未绑定界面（52 页）
+            }
+        break;
+     
         default:
             break;
         }
         key_value = 0;
         write_dgus_vp(0x5300, (uint8_t *)&key_value, 1);
+    }
+}
+
+
+void Updata_Popupage()
+{
+    switch (G_Device_Ctrl.Cfg.popuppage_sta)
+    {
+    case 1:
+       if(G_Device_Ctrl.Cfg.wifi_sta){
+                ShowPopupPageById(55U, sysPOPUP_TOUCH_OVERLAY); 
+            }else{
+                ShowPopupPageById(54U, sysPOPUP_TOUCH_OVERLAY); 
+            }
+        break;
+    case 2:
+       if(G_Device_Ctrl.Cfg.bound){
+                ShowPopupPageById(53U, sysPOPUP_TOUCH_OVERLAY); 
+            }else{
+                ShowPopupPageById(52U, sysPOPUP_TOUCH_OVERLAY); 
+            }
+        break;
+    default:
+        break;
     }
 }
 
@@ -2613,7 +2669,7 @@ void Set_Sys_Display(uint8_t brightness_percent,uint8_t screen_timeout_minutes,u
 
     if((G_Device_Ctrl.Cfg.off_display_flag & 0x10U) != 0U)
     {
-        write_dgus_vp(0xE8, "\x00\x00", 1);
+        ClosePopupPage();
     }
     G_Device_Ctrl.Cfg.off_display_flag = screen_mode;
     G_Device_Ctrl.Cfg.screen_mode=(uint16_t)screen_mode;
@@ -2758,7 +2814,7 @@ uint8_t screen_touch(void)
                     write_dgus_vp(0x82, (uint8_t *)&u8b, 1);  /* 息屏 */
                     /* 叠加第 0 页盖住画面（0xE8：0x5A01 启动 + 页号），
                        与自动息屏分支保持一致；唤醒时再关闭叠加 */
-                    write_dgus_vp(0xE8, "\x5A\x01\x00\x00", 2);
+                    ShowPopupPageById(0U, sysPOPUP_TOUCH_OVERLAY);
                     SwitchPageById(3);
                     dev_off_pending = 0U;
                     dev_off_tick = GetSysTick();
@@ -2784,13 +2840,13 @@ uint8_t screen_touch(void)
 
             if ((touch_sta & 0x01) != 0U)       /* 按下 / 按住：关叠加 + 恢复背光 */
             {
-                write_dgus_vp(0xE8, "\x00\x00", 1);   /* 关闭第 0 页叠加 */
+                ClosePopupPage();   /* 关闭第 0 页叠加 */
                 write_dgus_vp(0x82, (uint8_t *)&bl, 1);
             }
 
             if ((touch_sta & 0x02) != 0U)       /* 抬起：开机，并再补一次背光 */
             {
-                write_dgus_vp(0xE8, "\x00\x00", 1);   /* 兜底再关一次叠加 */
+                ClosePopupPage();   /* 兜底再关一次叠加 */
                 write_dgus_vp(0x82, (uint8_t *)&bl, 1);
                 G_Device_Ctrl.dev_enable = 1;
             }
@@ -2841,15 +2897,15 @@ void Sys_Cfg(void)
             /* 同步恢复紫外锁提示弹窗，避免弹窗状态残留 */
             if (G_Device_Ctrl.UVC.remind_flag == 1)
             {
-                write_dgus_vp(0xE8, "\x5A\x01\x00\x2C", 2);
+                ShowPopupPageById(44U, sysPOPUP_TOUCH_OVERLAY);
             }
             else if (G_Device_Ctrl.UVC.remind_flag == 2)
             {
-                write_dgus_vp(0xE8, "\x5A\x01\x00\x2D", 2);
+                ShowPopupPageById(45U, sysPOPUP_TOUCH_OVERLAY);
             }
             else
             {
-                write_dgus_vp(0xE8, "\x00\x00", 1);
+                ClosePopupPage();
             }
         }
 
@@ -2857,7 +2913,7 @@ void Sys_Cfg(void)
         if (G_Device_Ctrl.dev_enable == 1)
         {
             read_dgus_vp(0x14, (uint8_t *)&tmp1, 1);
-            if (tmp1 != 49)
+            if (tmp1 != 49 && tmp1 != 48)
             {
                 SwitchPageById(3);
                 G_Device_Ctrl.dev_enable = 2;
@@ -2900,7 +2956,7 @@ void Sys_Cfg(void)
             page_chage = img;
             if (img == 1U)
             {
-                write_dgus_vp(0xE8, "\x5A\x01\x00\x01", 2);   /* 首次进入屏保的提示 */
+                ShowPopupPageById(1U, sysPOPUP_TOUCH_OVERLAY);   /* 首次进入屏保的提示 */
                 write_dgus_vp(0x603, "\x00\x01", 1);          /* 屏保图1 */
             }
             else
@@ -2918,7 +2974,7 @@ void Sys_Cfg(void)
             u8buf[0] = 0;
             u8buf[1] = 0;
             write_dgus_vp(0x82, (uint8_t *)&u8buf, 1);
-            write_dgus_vp(0xE8, "\x5A\x01\x00\x00", 2);
+            ShowPopupPageById(0U, sysPOPUP_TOUCH_OVERLAY);
             // write_dgus_vp(0x603,"\x00\x00",1);
         }
     }
@@ -3066,8 +3122,8 @@ static void StcVersionShow(uint16_t version)
   - 屏端关、STC 开 → 跟随开（STC 本地按键、定时开启）
   节奏：下发任意指令后 5s 内不判断；之后每 5s 轮询一次。
   保护：STC 版本号 0x6023 为 0（旧固件未按新协议上报）时跳过。 */
-#define STC_FOLLOW_GUARD_MS     5000UL   /* 指令下发后的静默期 */
-#define STC_FOLLOW_PERIOD_MS    5000UL   /* 轮询周期 */
+#define STC_FOLLOW_GUARD_MS     2000UL   /* 指令下发后的静默期 */
+#define STC_FOLLOW_PERIOD_MS    2000UL   /* 轮询周期 */
 
 static uint32_t stc_follow_tick;
 
@@ -3274,10 +3330,10 @@ void STC_ReporData_Procese(uint32_t addr)
         if (G_Device_Ctrl.Humidifier.liquid_status != (uint8_t)u16buf[0x1A])
         {
             G_Device_Ctrl.Humidifier.liquid_status = (uint8_t)u16buf[0x1A];
-            if (G_Device_Ctrl.Humidifier.enable != 0)
-            {
-                Humidifier_Off(0); // 缺水关闭雾化，退出自动轮换，加水后需重新手动开启
-            }
+            // if (G_Device_Ctrl.Humidifier.enable != 0)
+            // {
+            //     Humidifier_Off(0); // 缺水关闭雾化，退出自动轮换，加水后需重新手动开启
+            // }
             G_Device_Ctrl.Humidifier.run_status = 0;
         }
     }
@@ -3297,10 +3353,10 @@ void STC_ReporData_Procese(uint32_t addr)
         // 如果两个传感器都异常就关闭加热
         if ((G_Device_Ctrl.environment.GXHTC3_err_sta != 0) && (G_Device_Ctrl.environment.NTC_err_sta != 0))
         {
-            if (G_Device_Ctrl.Heater.enable != 0)
-            {
-                Heater_Off(); // 关闭加热
-            }
+            // if (G_Device_Ctrl.Heater.enable != 0)
+            // {
+            //     Heater_Off(); // 关闭加热
+            // }
         }
     }
 
@@ -3335,10 +3391,10 @@ void STC_ReporData_Procese(uint32_t addr)
 
         G_Device_Ctrl.Exhaust.err_sta = 1;
         write_dgus_vp(0x5328, "\x00\x01", 1);
-        if (G_Device_Ctrl.Exhaust.enable != 0)
-        {
-            Exhaust_Off(0);
-        }
+        // if (G_Device_Ctrl.Exhaust.enable != 0)
+        // {
+        //     Exhaust_Off(0);
+        // }
     }
     else if (u16buf[6] == 0)
     {
@@ -3375,7 +3431,7 @@ void STC_ReporData_Procese(uint32_t addr)
         {
             /* "闭锁"提示：锁已闭锁 → 关弹窗并开启紫外 */
             G_Device_Ctrl.UVC.remind_flag = 0;
-            write_dgus_vp(0xE8, "\x00\x00", 1); // 关弹窗
+            ClosePopupPage(); // 关弹窗
             if (G_Device_Ctrl.UVC.enable != 1)
             {
                 UVC_On();
@@ -3387,7 +3443,7 @@ void STC_ReporData_Procese(uint32_t addr)
         {
             /* 没有开紫外但锁是闭合的 → 提示断锁；
                3s 保护避免紫外开启/关闭命令尚未应答时误弹 */
-            write_dgus_vp(0xE8, "\x5A\x01\x00\x2D", 2); // 弹窗断锁
+            ShowPopupPageById(45U, sysPOPUP_TOUCH_OVERLAY); // 弹窗断锁
             G_Device_Ctrl.UVC.remind_flag = 2;
         }
     }
@@ -3400,7 +3456,7 @@ void STC_ReporData_Procese(uint32_t addr)
         {
             /* "断锁"提示：锁已断开 → 关弹窗；若紫外还在开则一并关闭 */
             G_Device_Ctrl.UVC.remind_flag = 0;
-            write_dgus_vp(0xE8, "\x00\x00", 1); // 关弹窗
+            ClosePopupPage(); // 关弹窗
             if (G_Device_Ctrl.UVC.enable != 0)
             {
                 uvc_back_setup_pending = 1; // 关闭应答后回设置页(5)
@@ -4186,7 +4242,7 @@ void Set_Sys_Temperature_Unit(uint16_t Unit)
     }
     else
     {
-        tmp = (uint16_t)(6 << 8) | 0;
+        tmp = (uint16_t)(12 << 8) | 0;
         write_dgus_vp(0x5800 + 7, (uint8_t *)&tmp, 1);
 
         temp = G_Device_Ctrl.environment.temperature * 9 / 5 + 32;
@@ -4201,7 +4257,7 @@ void Mult_Task()
     EventAlarmVp_Updata();
     PageFunction();
     StcStateFollowTask(); //STC 开关状态双向跟随（指令后 5s 起，每 5s 一次）
-    
+    Updata_Popupage();
 }
 
 //1:zh-CN / 2:ja-JP / 3:ko-KR /4:en-US
@@ -4221,10 +4277,30 @@ void Set_Sys_Language(uint16_t language_tpye)
         buf[1] = 0;
         write_dgus_vp(0x5400, (uint8_t *)&buf, 1);
 
-        for (i = 0; i < 6; i++)
+        for (i = 0; i < 10; i++)
         {
             write_dgus_vp(0x5417 + ((uint16_t)i * 0x10), (uint8_t *)&buf, 1); // 55
         }
     }
 }
 
+
+void Set_Wifi_Sta(uint16_t sta){
+    G_Device_Ctrl.Cfg.wifi_sta=(sta>=1)?1:0;
+    if(G_Device_Ctrl.Cfg.wifi_sta==1)
+    {
+        write_dgus_vp(0x5261,"\x01\x40\x00\xE8",2);
+    }else{
+        write_dgus_vp(0x5261,"\x03\x20\x00\xE8",2);
+    }
+}
+
+void Set_Bound_Sta(uint16_t sta){
+    G_Device_Ctrl.Cfg.bound=(sta>=1)?1:0;
+    if(G_Device_Ctrl.Cfg.bound==1)
+    {
+        write_dgus_vp(0x5255,"\x00\x93",1);
+    }else{
+        write_dgus_vp(0x5255,"\x00\x92",1);
+    }
+}

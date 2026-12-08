@@ -4,7 +4,7 @@
 
 #include "timer.h"
 #include <string.h>
-
+#include "t5l_stc.h"
 #define V851_BOOTSTRAP_QR_VP_ADDR                0x5500U
 #define V851_BOOTSTRAP_QR_VP_WORDS               64U
 #define V851_BOOTSTRAP_QR_BYTES                  \
@@ -285,6 +285,8 @@ static void V851NetworkApplySegment(const V851TlvSegment *segment)
         status[0] = has_ip ? 1U : 0U;
         status[1] = mqtt_connected ? 1U : 0U;
         write_dgus_vp(V851_NETWORK_STATUS_VP, (uint8_t *)status, 2U);
+        Set_Wifi_Sta(status[0]);
+        Set_Bound_Sta(status[1]);
         if((v851_network_mqtt_connected == 0U) && (mqtt_connected != 0U))
         {
             V851ProtocolRequestFullReport();

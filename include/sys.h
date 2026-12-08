@@ -35,6 +35,21 @@
 #define sysDGUS_PIC_SET             0x0084  
 
 /**
+ * 页面叠加（弹出）控制，与 sysDGUS_PIC_SET 的正常切页互不影响。
+ * 0xE8_H：0x5A = 开启页面叠加功能；其余值 = 关闭页面叠加功能。
+ * 0xE8_L：开启叠加后的触控模式
+ *         0x00 = 不响应叠加页面的触控；
+ *         0x01 = 只响应叠加页面的触控。
+ * 0xE9  ：需要叠加的页面 ID。
+ */
+#define sysDGUS_POPUP_SET           0x00E8
+#define sysDGUS_POPUP_PAGE          0x00E9
+
+/* 0xE8_L：叠加页面的触控模式 */
+#define sysPOPUP_TOUCH_NONE         0x00U   /* 不响应叠加页面的触控 */
+#define sysPOPUP_TOUCH_OVERLAY      0x01U   /* 只响应叠加页面的触控 */
+
+/**
  * D3：用户写入 0x5A 启动一次系统参数配置，CPU 处理完清零。 
  * D2：触摸屏灵敏度配置值，只读。 
  * D1：触摸屏模式配置值，只读。 
@@ -239,6 +254,25 @@ uint16_t ReadPageId(void);
  * @return 无
  */
 void SwitchPageById(uint16_t page_id);
+
+
+/**
+ * @brief 开启页面叠加（弹出）指定页面
+ * @details 0xE8 写 0x5A<<8 | 触控模式，0xE9 写叠加页号；与 0x84 正常切页互不影响，
+ *          同一时刻只保留一个叠加页面
+ * @param[in] page_id 需要叠加的页面ID
+ * @param[in] touch_mode 叠加后的触控模式：sysPOPUP_TOUCH_NONE / sysPOPUP_TOUCH_OVERLAY
+ * @return 无
+ */
+void ShowPopupPageById(uint16_t page_id, uint8_t touch_mode);
+
+
+/**
+ * @brief 关闭页面叠加（弹出）
+ * @details 0xE8_H 写非 0x5A 值即关闭叠加
+ * @return 无
+ */
+void ClosePopupPage(void);
 
 
 #if sysDGUS_AUTO_UPLOAD_ENABLED || uartTA_PROTOCOL_ENABLED

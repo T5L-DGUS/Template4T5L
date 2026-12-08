@@ -450,6 +450,38 @@ void SwitchPageById(uint16_t page_id)
 }
 
 
+/**
+ * @brief 开启页面叠加（弹出）指定页面
+ * @details 先写 0xE9 页号，再写 0xE8 = 0x5A<<8 | 触控模式（0xE8_H 必须是 0x5A）。
+ *          顺序不能反：若先写 0x5A 再用旧 0xE9 建叠加，画面上会先出一帧
+ *          旧页/空白页再变成目标页，表现为按键后闪一下
+ * @param[in] page_id 需要叠加的页面ID
+ * @param[in] touch_mode 叠加后的触控模式：sysPOPUP_TOUCH_NONE / sysPOPUP_TOUCH_OVERLAY
+ */
+void ShowPopupPageById(uint16_t page_id, uint8_t touch_mode)
+{
+    uint16_t write_param;
+
+    write_param = page_id;
+    write_dgus_vp(sysDGUS_POPUP_PAGE, (uint8_t *)&write_param, 1);
+    write_param = (uint16_t)(0x5A00U | (uint16_t)(touch_mode & 0x01U));
+    write_dgus_vp(sysDGUS_POPUP_SET, (uint8_t *)&write_param, 1);
+}
+
+
+/**
+ * @brief 关闭页面叠加（弹出）
+ * @details 0xE8_H 写非 0x5A 值即关闭叠加
+ */
+void ClosePopupPage(void)
+{
+    uint16_t close_param;
+
+    close_param = 0x0000;
+    write_dgus_vp(sysDGUS_POPUP_SET, (uint8_t *)&close_param, 1);
+}
+
+
 #if sysDGUS_AUTO_UPLOAD_ENABLED
 void DgusAutoUpload()
 {
