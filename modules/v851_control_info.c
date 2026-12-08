@@ -5,7 +5,7 @@
 #include <string.h>
 #include "t5l_stc.h"
 
-#pragma optimize(8, size)
+#pragma optimize(9, size)
 
 #define V851_CONTROL_MAPPED_ENABLED              0x01U
 #define V851_CONTROL_MAPPED_SECONDARY            0x02U

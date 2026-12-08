@@ -1288,6 +1288,9 @@ static uint8_t T5lStcServiceFactoryReset(void)
     nor_flash_write(MAIN_DATA_ADDR, clear_buffer, DATALEN / 2U);
     nor_flash_write(BACK_DATA_ADDR, clear_buffer, DATALEN / 2U);
     Flash_DataInit();
+#if v851PROTOCOL_ENABLED
+    V851ProtocolFactoryResetComplete();
+#endif
     return 1U;
 }
 

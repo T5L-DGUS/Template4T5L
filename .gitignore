@@ -36,6 +36,8 @@
 !/tests/v851_settings_api_harness.c
 !/tests/test_v851_settings_protocol.py
 !/tests/v851_settings_harness.c
+!/tests/test_v851_password_protocol.py
+!/tests/v851_password_harness.c
 
 
 # Oxygen cabin sources and reproducible build/test tools.

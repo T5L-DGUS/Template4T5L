@@ -32,6 +32,8 @@ void nor_flash_write(uint32_t addr, uint8_t *data, uint16_t words)
 void nor_flash_read(uint32_t addr, uint8_t *data, uint16_t words)
 { assert(addr + words <= 0x13000); memcpy(data, flash + addr * 2, words * 2); }
 void SwitchPageById(uint8_t page) { (void)page; }
+void ClosePopupPage(void)
+{ const uint8_t zero[2] = {0, 0}; write_dgus_vp(0xE8, zero, 1); }
 #include "settings_impl.h"
 
 static uint16_t word(uint16_t addr)

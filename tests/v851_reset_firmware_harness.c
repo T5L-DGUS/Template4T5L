@@ -8,6 +8,7 @@
 #include "crc_impl.h"
 
 UART_TYPE Uart4;
+DeviceCtrl G_Device_Ctrl;
 static uint8_t vp[0x10000 * 2];
 static uint8_t sent[16][2048];
 static uint16_t sent_len[16];
@@ -17,6 +18,10 @@ static unsigned flash_writes, flash_inits;
 static uint32_t mock_tick;
 uint32_t GetSysTick(void) { return mock_tick; }
 void SwitchPageById(uint8_t page) { (void)page; }
+void ShowPopupPageById(uint16_t page, uint8_t touch_mode)
+{ (void)page; (void)touch_mode; }
+void ClosePopupPage(void) {}
+uint16_t ReadPageId(void) { return 0; }
 void write_dgus_vp(uint32_t addr, const uint8_t *data, uint16_t words)
 { assert(addr + words <= 0x10000); memcpy(vp + addr * 2, data, words * 2); ++writes; }
 void read_dgus_vp(uint32_t addr, uint8_t *data, uint16_t words)
@@ -60,7 +65,7 @@ static void nor_flash_write(uint32_t addr, uint8_t *buffer, uint16_t words)
     for(i = 0; i < words * 2; ++i) assert(buffer[i] == 0);
     ++flash_writes;
 }
-static void Flash_DataInit(void) { ++flash_inits; }
+void Flash_DataInit(void) { ++flash_inits; }
 #include "factory_reset_stc.h"
 
 static void test_key_to_wire_before_flash(void)
@@ -195,6 +200,12 @@ static void test_reset(void)
         for(i = 0; i < 4; ++i) V851ProtocolTask();
         assert(sent_count == 0);
         Uart4.TxBusy = 0;
+        for(i = 0; i < 12; ++i) V851ProtocolTask();
+        /* The UART drain-to-flash gap must hold all ordinary queued frames. */
+        assert(sent_count == 3 && sent[2][4] == 0x39);
+        assert(sent[0][4] == 0x35 && sent[1][4] == 0x35);
+        assert(!V851ProtocolFactoryResetBusy());
+        V851ProtocolFactoryResetComplete();
         for(i = 0; i < 12; ++i) V851ProtocolTask();
         resets = scans = 0;
         for(i = 0; i < sent_count; ++i)

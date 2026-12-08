@@ -60,6 +60,8 @@ void UartSendData(UART_TYPE *, const uint8_t *, uint16_t);
         command = [compiler, '-std=c99', '-Wno-unknown-pragmas', '-I', str(folder),
                    '-I', str(ROOT / 'modules'), str(ROOT / 'tests/v851_filter_harness.c'),
                    '-o', str(cls.executable)]
+        from test_v851_reset_firmware import write_protocol_dependency_stubs
+        command.append(str(write_protocol_dependency_stubs(folder)))
         built = subprocess.run(command, capture_output=True, text=True)
         if built.returncode:
             raise AssertionError(built.stdout + built.stderr)

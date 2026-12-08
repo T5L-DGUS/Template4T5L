@@ -13,6 +13,23 @@ from tools import v851_factory_image as factory_image
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def write_protocol_dependency_stubs(folder):
+    """Older protocol harnesses must never unexpectedly execute a password change."""
+    stub = folder / 'protocol_dependency_stubs.c'
+    stub.write_text('''#include <assert.h>
+#include <stdint.h>
+uint8_t Set_Sys_Password(uint8_t *old_value, uint8_t *new_value, uint8_t *confirm)
+{
+    (void)old_value; (void)new_value; (void)confirm;
+    assert(0 && "unexpected password change in a non-password harness");
+    return 2;
+}
+void Set_Wifi_Sta(uint16_t status) { (void)status; }
+void Set_Bound_Sta(uint16_t status) { (void)status; }
+''', encoding='utf-8')
+    return stub
+
+
 class ResetFirmwareTests(unittest.TestCase):
     def test_reset_wire_format(self):
         frame = bytes.fromhex('AA 55 00 0A 39 6E 00 04 01 00 01 01 3C DF')
@@ -92,10 +109,14 @@ class ResetFirmwareTests(unittest.TestCase):
 #define flashREAD_FLAG 0x5A
 #define flashWRITE_FLAG 0xA5
 #define sysDGUS_FLASH_RW_CMD 0x0008
+#define sysPOPUP_TOUCH_OVERLAY 0x01U
 void T5lNorFlashRW(uint8_t, uint8_t, uint16_t, uint16_t, uint8_t *, uint16_t);
 void write_dgus_vp(uint32_t, const uint8_t *, uint16_t);
 void read_dgus_vp(uint32_t, uint8_t *, uint16_t);
 void SwitchPageById(uint8_t);
+void ShowPopupPageById(uint16_t, uint8_t);
+void ClosePopupPage(void);
+uint16_t ReadPageId(void);
 uint16_t crc_16(uint8_t *, uint16_t);
 ''', encoding='utf-8')
             config = (ROOT / 'include/T5L/T5LOSConfig.h').read_text(encoding='utf-8')
@@ -113,6 +134,15 @@ void UartSendData(UART_TYPE *, const uint8_t *, uint16_t);
             crc = core[core.index('uint16_t crc_16 ('):]
             (folder / 'crc_impl.h').write_text(crc[:crc.index('\n}') + 2], encoding='utf-8')
             stc = (ROOT / 'modules/t5l_stc.c').read_text(encoding='utf-8')
+            if harness == 'v851_password_harness.c':
+                implementations = []
+                for name in ('Start_Once_SaveData', 'Set_Sys_Password'):
+                    match = re.search(r'^(?:void|uint8_t) ' + name + r'\(', stc, re.M)
+                    self.assertIsNotNone(match, name)
+                    start = match.start()
+                    implementations.append(stc[start:stc.index('\n}', start) + 2])
+                (folder / 'password_stc_impl.h').write_text(
+                    '\n'.join(implementations), encoding='utf-8')
             switch = stc[stc.index('void Dev_Switch_Ctrl('):]
             (folder / 'switch_impl.h').write_text(switch[:switch.index('\n}') + 2], encoding='utf-8')
             header = (ROOT / 'modules/t5l_stc.h').read_text(encoding='utf-8')
@@ -139,6 +169,8 @@ static void TestResetKeyScan(void)
             command = [compiler, '-std=c99', '-Wno-unknown-pragmas', '-I', str(folder),
                        '-I', str(ROOT / 'modules'), str(ROOT / 'tests' / harness),
                        '-o', str(executable)]
+            if harness != 'v851_password_harness.c':
+                command.append(str(write_protocol_dependency_stubs(folder)))
             built = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             result = subprocess.run([str(executable), *args], capture_output=True, text=True)

@@ -37,6 +37,8 @@
 #define V851_TLV_STRUCT_SETTINGS                 0x08U
 #define V851_TLV_STRUCT_FIRMWARE                 0x09U
 #define V851_TLV_STRUCT_STORAGE                  0x0AU
+#define V851_TLV_STRUCT_PASSWORD_CHANGE          0x0BU
+#define V851_TLV_STRUCT_PASSWORD_RESULT          0x0CU
 #define V851_TLV_STRUCT_EXHAUST                  0x61U
 #define V851_TLV_STRUCT_LIGHT                    0x62U
 #define V851_TLV_STRUCT_UVB                      0x63U
@@ -54,6 +56,18 @@
 #define V851_TLV_STRUCT_INDICATOR_LEDS           0x70U
 #define V851_TLV_TAG_RESET_ACTION                0x01U
 #define V851_TLV_RESET_WIFI_AND_UNBIND           0x01U
+
+/* PasswordChange (0x0B) -> PasswordResult (0x0C), command 0x35. */
+#define V851_TLV_TAG_PASSWORD_OLD                0x01U
+#define V851_TLV_TAG_PASSWORD_NEW                0x02U
+#define V851_TLV_TAG_PASSWORD_COMMAND_ID         0x03U
+#define V851_TLV_TAG_PASSWORD_RESULT_ID          0x01U
+#define V851_TLV_TAG_PASSWORD_RESULT             0x02U
+#define V851_PASSWORD_COMMAND_ID_BYTES          32U
+#define V851_PASSWORD_RESULT_OK                 0U
+#define V851_PASSWORD_RESULT_OLD_MISMATCH       1U
+#define V851_PASSWORD_RESULT_FORMAT             2U
+#define V851_PASSWORD_RESULT_BUSY               3U
 
 /* IndicatorLeds: optional V851 -> T5L switch updates, 0 = off, 1 = on. */
 #define V851_TLV_TAG_MIC_LED                     0x01U
@@ -216,6 +230,8 @@ void V851ProtocolRequestFullReport(void);
 /* Report settings even when their values have not changed (e.g. password changed). */
 void V851ProtocolRequestSettingsReport(void);
 void V851ProtocolRequestFactoryReset(void);
+/* Called after the local reset has restored Flash-backed settings. */
+void V851ProtocolFactoryResetComplete(void);
 /* Busy until the notification has drained from UART4; not a V851 ACK. */
 uint8_t V851ProtocolFactoryResetBusy(void);
 void V851ProtocolReceiveFrame(const uint8_t *frame, uint16_t len);
