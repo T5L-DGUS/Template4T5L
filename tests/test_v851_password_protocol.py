@@ -16,6 +16,18 @@ class PasswordProtocolTests(unittest.TestCase):
     def test_uncorrelatable_requests_are_ignored(self):
         self.run_case('id')
 
+    def test_variable_id_lengths_echo_exact_bytes_and_remain_idempotent(self):
+        self.run_case('id-lengths')
+
+    def test_logged_33_byte_command_id_produces_exact_48_byte_reply(self):
+        self.run_case('logged-id')
+
+    def test_mixed_id_lengths_and_reused_queue_slots_do_not_leak_tail(self):
+        self.run_case('variable-queue')
+
+    def test_id_cache_compares_length_and_all_64_bytes(self):
+        self.run_case('variable-replay')
+
     def test_outer_frame_and_mixed_segments_are_rejected_atomically(self):
         self.run_case('frame')
 

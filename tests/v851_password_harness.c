@@ -71,7 +71,7 @@ static void id_bytes(uint8_t *id, uint8_t value) { memset(id, value, 32); }
 static void append(uint8_t *fields, uint16_t *length, uint8_t tag,
                    const uint8_t *value, uint16_t size)
 {
-    assert(*length + 3U + size <= 256U);
+    assert(*length + 3U + size <= 512U);
     fields[(*length)++] = tag;
     fields[(*length)++] = (uint8_t)(size >> 8);
     fields[(*length)++] = (uint8_t)size;
@@ -91,12 +91,12 @@ static uint16_t make_frame(uint8_t *frame, const uint8_t *fields, uint16_t lengt
 
 static void receive_fields(const uint8_t *fields, uint16_t length)
 {
-    uint8_t frame[272];
+    uint8_t frame[528];
     uint16_t size = make_frame(frame, fields, length);
     V851ProtocolReceiveFrame(frame, size);
 }
 
-static uint16_t make_fields(uint8_t *fields, const uint8_t *id,
+static uint16_t make_fields_length(uint8_t *fields, const uint8_t *id, uint16_t id_length,
                             const char *old_value, const char *new_value,
                             const uint8_t *order)
 {
@@ -106,9 +106,22 @@ static uint16_t make_fields(uint8_t *fields, const uint8_t *id,
         uint8_t tag = order ? order[i] : (uint8_t)(i + 1);
         append(fields, &length, tag,
                tag == 1 ? (const uint8_t *)old_value :
-               tag == 2 ? (const uint8_t *)new_value : id, tag == 3 ? 32 : 4);
+               tag == 2 ? (const uint8_t *)new_value : id, tag == 3 ? id_length : 4);
     }
     return length;
+}
+
+static uint16_t make_fields(uint8_t *fields, const uint8_t *id,
+                            const char *old_value, const char *new_value,
+                            const uint8_t *order)
+{ return make_fields_length(fields, id, 32, old_value, new_value, order); }
+
+static void request_length(const uint8_t *id, uint16_t id_length,
+                           const char *old_value, const char *new_value)
+{
+    uint8_t fields[512];
+    uint16_t length = make_fields_length(fields, id, id_length, old_value, new_value, NULL);
+    receive_fields(fields, length);
 }
 
 static void request(const uint8_t *id, const char *old_value, const char *new_value)
@@ -126,6 +139,23 @@ static void assert_reply(unsigned index, const uint8_t *id, uint8_t result)
     expected[43] = 2; expected[44] = 0; expected[45] = 1; expected[46] = result;
     assert(index < sent_count && sent_length[index] == sizeof(expected));
     assert(!memcmp(sent[index], expected, sizeof(expected)));
+}
+
+static void assert_reply_length(unsigned index, const uint8_t *id,
+                                uint16_t id_length, uint8_t result)
+{
+    uint8_t expected[79] = {0xAA,0x55,0,0,0x35,0x0C,0,0,1,0,0};
+    assert(id_length >= 1 && id_length <= 64);
+    expected[3] = (uint8_t)(11 + id_length);
+    expected[7] = (uint8_t)(7 + id_length);
+    expected[10] = (uint8_t)id_length;
+    memcpy(expected + 11, id, id_length);
+    expected[11 + id_length] = 2;
+    expected[12 + id_length] = 0;
+    expected[13 + id_length] = 1;
+    expected[14 + id_length] = result;
+    assert(index < sent_count && sent_length[index] == 15 + id_length);
+    assert(!memcmp(sent[index], expected, 15 + id_length));
 }
 
 static void test_valid(void)
@@ -213,15 +243,17 @@ static void expect_ignored(const uint8_t *fields, uint16_t length)
 
 static void test_id(void)
 {
-    uint8_t id[33], fields[256];
+    uint8_t id[256], fields[512];
     uint16_t length;
     unsigned size, i;
+    const uint16_t invalid_lengths[] = {0,65,256};
     const uint8_t invalid[] = {0,0x1F,0x7F,0x80,0xFF};
     memset(id, 'I', sizeof(id));
     length = 0; append(fields, &length, 1, (const uint8_t *)"1234", 4);
     append(fields, &length, 2, (const uint8_t *)"5678", 4);
     expect_ignored(fields, length);
-    for(size = 31; size <= 33; size += 2) {
+    for(i = 0; i < sizeof(invalid_lengths) / sizeof(invalid_lengths[0]); ++i) {
+        size = invalid_lengths[i];
         length = 0; append(fields, &length, 1, (const uint8_t *)"1234", 4);
         append(fields, &length, 2, (const uint8_t *)"5678", 4);
         append(fields, &length, 3, id, (uint16_t)size);
@@ -233,12 +265,118 @@ static void test_id(void)
         expect_ignored(fields, length);
     }
     id[15] = 'I';
+    for(i = 0; i < sizeof(invalid); ++i) {
+        id[63] = invalid[i];
+        length = make_fields_length(fields, id, 64, "1234", "5678", NULL);
+        expect_ignored(fields, length);
+    }
+    id[63] = 'I';
     length = make_fields(fields, id, "1234", "5678", NULL);
     append(fields, &length, 3, id, 32); expect_ignored(fields, length);
     fields[length - 1] = 'J'; expect_ignored(fields, length);
     fields[length - 1] = 0; expect_ignored(fields, length);
     fields[0] = 1; fields[1] = 0; fields[2] = 4; fields[3] = '1';
     expect_ignored(fields, 4); /* truncated before any complete ID */
+}
+
+static void test_id_lengths(void)
+{
+    const uint16_t sizes[] = {1,31,32,33,64};
+    uint8_t id[64];
+    unsigned i;
+    for(i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
+        start(); memset(id, (uint8_t)('A' + i), sizeof(id));
+        id[0] = ' '; id[sizes[i] - 1] = '~';
+        request_length(id, sizes[i], "1234", "0078");
+        request_length(id, sizes[i], "1234", "0078");
+        assert(password_calls == 1 && !memcmp(G_Device_Ctrl.Cfg.passwd, "0078", 4));
+        assert(G_Device_Ctrl.Cfg.save_flag == 1 && G_Device_Ctrl.Cfg.save_interval_times == 2);
+        task_turns(4); assert(sent_count == 2);
+        assert_reply_length(0, id, sizes[i], 0);
+        assert_reply_length(1, id, sizes[i], 0);
+        G_Device_Ctrl.Cfg.save_flag = 0; G_Device_Ctrl.Cfg.save_interval_times = 7;
+        request_length(id, sizes[i], "1234", "0078"); task_turns(1);
+        assert_reply_length(2, id, sizes[i], 0);
+        assert(password_calls == 1 && !G_Device_Ctrl.Cfg.save_flag);
+        assert(G_Device_Ctrl.Cfg.save_interval_times == 7);
+        task_turns(4); assert(sent_count == 3);
+    }
+}
+
+static void test_logged_id(void)
+{
+    /* Exact user log: the ID occupies 33 bytes, without a trailing NUL. */
+    static const uint8_t frame[] =
+        "\xAA\x55\x00\x36\x35\x0B\x00\x32"
+        "\x01\x00\x04" "0000"
+        "\x02\x00\x04" "1234"
+        "\x03\x00\x21" "CMD20261208112822D638FDEFA66229A4";
+    static const uint8_t expected[] =
+        "\xAA\x55\x00\x2C\x35\x0C\x00\x28"
+        "\x01\x00\x21" "CMD20261208112822D638FDEFA66229A4"
+        "\x02\x00\x01\x00";
+    start(); memcpy(G_Device_Ctrl.Cfg.passwd, "0000", 4);
+    assert(sizeof(frame) - 1 == 58 && sizeof(expected) - 1 == 48);
+    V851ProtocolReceiveFrame(frame, sizeof(frame) - 1);
+    assert(password_calls == 1 && !memcmp(G_Device_Ctrl.Cfg.passwd, "1234", 4));
+    assert(G_Device_Ctrl.Cfg.save_flag == 1 && G_Device_Ctrl.Cfg.save_interval_times == 2);
+    task_turns(1);
+    assert(sent_count == 1 && sent_length[0] == 48);
+    assert(!memcmp(sent[0], expected, sizeof(expected) - 1));
+}
+
+static void test_variable_queue(void)
+{
+    const uint16_t sizes[2][4] = {{64,33,31,32},{1,31,32,33}};
+    uint8_t ids[4][64];
+    unsigned round, i, before;
+    start();
+    for(round = 0; round < 2; ++round) {
+        before = sent_count; Uart4.TxBusy = 1;
+        for(i = 0; i < 4; ++i) {
+            memset(ids[i], (uint8_t)('A' + round * 4 + i), sizeof(ids[i]));
+            request_length(ids[i], sizes[round][i],
+                           round ? "5678" : "1234", round ? "9000" : "5678");
+        }
+        task_turns(4); assert(sent_count == before && password_calls == round + 1);
+        Uart4.TxBusy = 0; task_turns(8);
+        assert(sent_count == before + 4);
+        for(i = 0; i < 4; ++i)
+            assert_reply_length(before + i, ids[i], sizes[round][i], i ? 3 : 0);
+    }
+    /* Slot zero was reused from 64 bytes to one byte: no stale ID tail sent. */
+    assert(sent_length[0] == 79 && sent_length[4] == 16);
+    assert(!memcmp(G_Device_Ctrl.Cfg.passwd, "9000", 4));
+}
+
+static void test_variable_replay(void)
+{
+    uint8_t id[64], other[64];
+    start(); memset(id, 'A', sizeof(id));
+    request_length(id, 31, "1234", "5678"); task_turns(1);
+    request_length(id, 32, "5678", "9012"); task_turns(1);
+    request_length(id, 31, "9012", "3456"); task_turns(1);
+    assert(password_calls == 3 && !memcmp(G_Device_Ctrl.Cfg.passwd, "3456", 4));
+    assert_reply_length(0, id, 31, 0);
+    assert_reply_length(1, id, 32, 0);
+    assert_reply_length(2, id, 31, 0);
+    G_Device_Ctrl.Cfg.save_flag = 0;
+    request_length(id, 31, "9012", "3456"); task_turns(1);
+    assert_reply_length(3, id, 31, 0);
+    assert(password_calls == 3 && !G_Device_Ctrl.Cfg.save_flag);
+
+    start(); memset(id, 'Z', sizeof(id)); memcpy(other, id, sizeof(other));
+    id[63] = 'X'; other[63] = 'Y';
+    request_length(id, 64, "1234", "5678"); task_turns(1);
+    request_length(other, 64, "5678", "9012"); task_turns(1);
+    assert(password_calls == 2 && !memcmp(G_Device_Ctrl.Cfg.passwd, "9012", 4));
+    assert_reply_length(0, id, 64, 0); assert_reply_length(1, other, 64, 0);
+    G_Device_Ctrl.Cfg.save_flag = 0;
+    request_length(other, 64, "5678", "9012");
+    request_length(other, 64, "9012", "3456"); task_turns(2);
+    assert_reply_length(2, other, 64, 0); assert_reply_length(3, other, 64, 2);
+    assert(password_calls == 2 && !G_Device_Ctrl.Cfg.save_flag);
+    assert(!memcmp(G_Device_Ctrl.Cfg.passwd, "9012", 4));
 }
 
 static void assert_frame_ignored(uint8_t *frame, uint16_t length)
@@ -386,6 +524,10 @@ int main(int argc, char **argv)
     if(!strcmp(argv[1], "valid")) test_valid();
     else if(!strcmp(argv[1], "format")) test_format();
     else if(!strcmp(argv[1], "id")) test_id();
+    else if(!strcmp(argv[1], "id-lengths")) test_id_lengths();
+    else if(!strcmp(argv[1], "logged-id")) test_logged_id();
+    else if(!strcmp(argv[1], "variable-queue")) test_variable_queue();
+    else if(!strcmp(argv[1], "variable-replay")) test_variable_replay();
     else if(!strcmp(argv[1], "frame")) test_frame();
     else if(!strcmp(argv[1], "queue")) test_queue();
     else if(!strcmp(argv[1], "priority")) test_priority();

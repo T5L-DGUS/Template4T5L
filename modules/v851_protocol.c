@@ -24,13 +24,15 @@
 #define V851_ALARM_VP_COUNT                       10U
 #define V851_EVENT_ALARM_FIELD_MAX_BYTES          48U
 #define V851_PASSWORD_TX_DEPTH                   4U
-#define V851_PASSWORD_REPLY_BYTES                47U
+#define V851_PASSWORD_REPLY_MAX_BYTES            (15U + V851_PASSWORD_COMMAND_ID_MAX_BYTES)
 
 /* Reserve reply storage before changing credentials. Never queue passwords. */
-static uint8_t xdata v851_password_tx[V851_PASSWORD_TX_DEPTH][V851_PASSWORD_REPLY_BYTES];
+static uint8_t xdata v851_password_tx[V851_PASSWORD_TX_DEPTH][V851_PASSWORD_REPLY_MAX_BYTES];
+static uint8_t v851_password_tx_len[V851_PASSWORD_TX_DEPTH];
 static uint8_t v851_password_tx_head, v851_password_tx_tail, v851_password_tx_count;
 /* One completed command is retained for an identical retry after a lost reply. */
-static uint8_t xdata v851_password_last_id[V851_PASSWORD_COMMAND_ID_BYTES];
+static uint8_t xdata v851_password_last_id[V851_PASSWORD_COMMAND_ID_MAX_BYTES];
+static uint8_t v851_password_last_id_len;
 static uint8_t xdata v851_password_last_values[PASSWD_BTYELEN * 2U];
 static uint8_t v851_password_last_valid, v851_password_last_result;
 static uint8_t v851_password_reset_pending;
@@ -464,12 +466,14 @@ static void V851ProtocolReceivePassword(const uint8_t *bytes, uint16_t length)
     V851TlvField field;
     V851TlvIterResult next;
     const uint8_t *command_id;
+    uint8_t command_id_length;
     uint8_t values[PASSWD_BTYELEN * 2U];
     uint8_t seen, malformed, field_bit, index, result, slot;
     uint16_t offset;
 
     if(v851_password_tx_count >= V851_PASSWORD_TX_DEPTH) return;
     command_id = NULL;
+    command_id_length = 0U;
     seen = malformed = 0U;
     V851TlvFieldCursorInit(&cursor, bytes, length);
     while((next = V851TlvFieldNext(&cursor, &field)) == V851_TLV_ITER_FIELD)
@@ -491,8 +495,9 @@ static void V851ProtocolReceivePassword(const uint8_t *bytes, uint16_t length)
         seen |= field_bit;
         if(field.tag == V851_TLV_TAG_PASSWORD_COMMAND_ID)
         {
-            if(field.length != V851_PASSWORD_COMMAND_ID_BYTES) return;
-            for(index = 0U; index < V851_PASSWORD_COMMAND_ID_BYTES; ++index)
+            if((field.length == 0U) || (field.length > V851_PASSWORD_COMMAND_ID_MAX_BYTES)) return;
+            command_id_length = (uint8_t)field.length;
+            for(index = 0U; index < command_id_length; ++index)
             {
                 if((field.value[index] < 0x20U) || (field.value[index] > 0x7EU)) return;
             }
@@ -520,7 +525,8 @@ static void V851ProtocolReceivePassword(const uint8_t *bytes, uint16_t length)
             result = V851_PASSWORD_RESULT_BUSY;
         }
         else if((v851_password_last_valid != 0U) &&
-           (memcmp(command_id, v851_password_last_id, V851_PASSWORD_COMMAND_ID_BYTES) == 0))
+           (command_id_length == v851_password_last_id_len) &&
+           (memcmp(command_id, v851_password_last_id, command_id_length) == 0))
         {
             if(memcmp(values, v851_password_last_values, sizeof(values)) == 0)
                 result = v851_password_last_result;
@@ -533,7 +539,8 @@ static void V851ProtocolReceivePassword(const uint8_t *bytes, uint16_t length)
         {
             result = Set_Sys_Password(values, values + PASSWD_BTYELEN,
                                        values + PASSWD_BTYELEN);
-            memcpy(v851_password_last_id, command_id, V851_PASSWORD_COMMAND_ID_BYTES);
+            memcpy(v851_password_last_id, command_id, command_id_length);
+            v851_password_last_id_len = command_id_length;
             memcpy(v851_password_last_values, values, sizeof(values));
             v851_password_last_result = result;
             v851_password_last_valid = 1U;
@@ -543,16 +550,17 @@ static void V851ProtocolReceivePassword(const uint8_t *bytes, uint16_t length)
     slot = v851_password_tx_head;
     v851_password_tx[slot][0] = V851_FRAME_MAGIC_HIGH;
     v851_password_tx[slot][1] = V851_FRAME_MAGIC_LOW;
-    V851WriteBe16(&v851_password_tx[slot][2], V851_PASSWORD_REPLY_BYTES - 4U);
     v851_password_tx[slot][4] = V851_TLV_CMD_PROPERTY;
     v851_password_tx[slot][5] = V851_TLV_STRUCT_PASSWORD_RESULT;
-    V851WriteBe16(&v851_password_tx[slot][6], V851_PASSWORD_REPLY_BYTES - 8U);
     offset = 8U;
-    (void)V851TlvWriteBytes(v851_password_tx[slot], V851_PASSWORD_REPLY_BYTES,
+    (void)V851TlvWriteBytes(v851_password_tx[slot], V851_PASSWORD_REPLY_MAX_BYTES,
                             &offset, V851_TLV_TAG_PASSWORD_RESULT_ID,
-                            command_id, V851_PASSWORD_COMMAND_ID_BYTES);
-    (void)V851TlvWriteU8(v851_password_tx[slot], V851_PASSWORD_REPLY_BYTES,
+                            command_id, command_id_length);
+    (void)V851TlvWriteU8(v851_password_tx[slot], V851_PASSWORD_REPLY_MAX_BYTES,
                          &offset, V851_TLV_TAG_PASSWORD_RESULT, result);
+    V851WriteBe16(&v851_password_tx[slot][2], offset - 4U);
+    V851WriteBe16(&v851_password_tx[slot][6], offset - 8U);
+    v851_password_tx_len[slot] = (uint8_t)offset;
     v851_password_tx_head = (uint8_t)((slot + 1U) % V851_PASSWORD_TX_DEPTH);
     ++v851_password_tx_count;
     memset(values, 0, sizeof(values));
@@ -1096,7 +1104,7 @@ static void V851ProtocolServiceTx(void)
        (v851_password_reset_pending == 0U) && (V851ProtocolFactoryResetBusy() == 0U))
     {
         slot = v851_password_tx_tail;
-        UartSendData(&Uart4, v851_password_tx[slot], V851_PASSWORD_REPLY_BYTES);
+        UartSendData(&Uart4, v851_password_tx[slot], v851_password_tx_len[slot]);
         v851_password_tx_tail = (uint8_t)((slot + 1U) % V851_PASSWORD_TX_DEPTH);
         --v851_password_tx_count;
         return;
@@ -1137,6 +1145,8 @@ void V851ProtocolInit(void)
     v851_tlv_tx_tail = 0U;
     v851_tlv_tx_count = 0U;
     v851_password_tx_head = v851_password_tx_tail = v851_password_tx_count = 0U;
+    memset(v851_password_tx_len, 0, sizeof(v851_password_tx_len));
+    v851_password_last_id_len = 0U;
     v851_password_last_valid = 0U;
     v851_password_reset_pending = 0U;
     memset(v851_password_last_id, 0, sizeof(v851_password_last_id));
