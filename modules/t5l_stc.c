@@ -2506,6 +2506,9 @@ void key_scanf(void)
                 V851ProtocolRequestFactoryReset();
 #endif
                 t5l_factory_reset_pending = 1U;
+                write_dgus_vp(0x535F,"\x00\x00",1);
+                write_dgus_vp(0x04B0,"\x00\x00",1);
+                write_dgus_vp(0x04C0,"\x00\x00",1);
                 SwitchPageById(29);
             }
             else
@@ -2589,6 +2592,9 @@ void key_scanf(void)
             G_Device_Ctrl.Cfg.popuppage_sta=0;
         break;
         case 0x5300:
+             write_dgus_vp(0x535F,"\x00\x00",1);
+            write_dgus_vp(0x04B0,"\x00\x00",1);
+            write_dgus_vp(0x04C0,"\x00\x00",1);
             G_Device_Ctrl.Cfg.popuppage_sta=1;
             
             if(G_Device_Ctrl.Cfg.wifi_sta){
@@ -3469,6 +3475,8 @@ void STC_ReporData_Procese(uint32_t addr)
             {
                 uvc_back_setup_pending = 0;
                 SwitchPageById(5); // 只有"取消紫外"流程才回设置页
+            }else if(uvc_back_setup_pending == 0&&G_Device_Ctrl.UVC.enable==0){
+                SwitchPageById(5);
             }
         }
         else if (G_Device_Ctrl.UVC.enable != 0)
@@ -3756,6 +3764,7 @@ void Flash_DataInit(void)
 
         // 进风
         databuf[14] = G_Device_Ctrl.Inlet_Fan.speed = 2;
+        G_Device_Ctrl.Cfg.wifi_configured = 0U;   /* 出厂：未配网，下次开机进 49 页 */
         databuf[15] = 0;
 
         // 密码
@@ -3862,6 +3871,10 @@ void Flash_DataInit(void)
         // 进风
         G_Device_Ctrl.Inlet_Fan.speed = databuf[14];
 
+        /* WiFi 配网完成标记：0xA55A=已连上或已跳过配网 */
+        G_Device_Ctrl.Cfg.wifi_configured =
+            (databuf[15] == 0xA55AU) ? 1U : 0U;
+
         // 密码
         memcpy(&G_Device_Ctrl.Cfg.passwd[0], &databuf[16], 4);
         /* Only the explicit new-format off marker bypasses password checks. */
@@ -3879,7 +3892,8 @@ void Flash_DataInit(void)
         write_dgus_vp(0x5349, (uint8_t *)&G_Device_Ctrl.Humidifier.filter_remind_month, 1);
 
         cur_save_cnt = *(uint32_t *)&databuf[28]; // 存储次数
-        SwitchPageById(3);
+        /* 已配网/已跳过配网 → 开机进第 3 页；否则进第 49 页配网 */
+        SwitchPageById((G_Device_Ctrl.Cfg.wifi_configured != 0U) ? 3U : 49U);
     }
     // UartSendData(&Uart2,&G_Device_Ctrl.Cfg.passwd[0],4);
 }
@@ -3937,6 +3951,9 @@ void Flash_SaveData()
 
     // 进风
     databuf[14] = G_Device_Ctrl.Inlet_Fan.speed;
+
+    // WiFi 配网完成标记（0xA55A=已连上或已跳过配网）
+    databuf[15] = (G_Device_Ctrl.Cfg.wifi_configured != 0U) ? 0xA55AU : 0U;
 
     // 密码
     memcpy(&databuf[16], &G_Device_Ctrl.Cfg.passwd[0], 4);
@@ -4280,8 +4297,15 @@ void Set_Sys_Language(uint16_t language_tpye)
         buf[1] = 0;
         write_dgus_vp(0x5400, (uint8_t *)&buf, 1);
 
-        for (i = 0; i < 10; i++)
+        for (i = 0; i < 11; i++)
         {
+            if(i==10){
+                buf[1] = 1;
+            }else{
+                buf[1] = 0;
+            }
+
+
             write_dgus_vp(0x5417 + ((uint16_t)i * 0x10), (uint8_t *)&buf, 1); // 55
         }
     }
@@ -4290,10 +4314,12 @@ void Set_Sys_Language(uint16_t language_tpye)
 
 void Set_Wifi_Sta(uint16_t sta){
     G_Device_Ctrl.Cfg.wifi_sta=(sta>=1)?1:0;
+    
     if(G_Device_Ctrl.Cfg.wifi_sta==1)
     {
         write_dgus_vp(0x5261,"\x01\x40\x00\xE8",2);
     }else{
+
         write_dgus_vp(0x5261,"\x03\x20\x00\xE8",2);
     }
 }
@@ -4302,8 +4328,11 @@ void Set_Bound_Sta(uint16_t sta){
     G_Device_Ctrl.Cfg.bound=(sta>=1)?1:0;
     if(G_Device_Ctrl.Cfg.bound==1)
     {
+        
+        write_dgus_vp(0x5204,"\x00\x01",1);
         write_dgus_vp(0x5255,"\x00\x93",1);
     }else{
+        write_dgus_vp(0x5204,"\x00\x00",1);
         write_dgus_vp(0x5255,"\x00\x92",1);
     }
 }

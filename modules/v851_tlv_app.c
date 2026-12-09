@@ -5,6 +5,7 @@
 #include "timer.h"
 #include <string.h>
 #include "t5l_stc.h"
+#include "v851_wifi.h"
 #define V851_BOOTSTRAP_QR_VP_ADDR                0x5500U
 #define V851_BOOTSTRAP_QR_VP_WORDS               64U
 #define V851_BOOTSTRAP_QR_BYTES                  \
@@ -186,6 +187,13 @@ static void V851FirmwareApplySegment(const V851TlvSegment *segment)
 static uint32_t v851_network_status_tick;
 static uint8_t v851_network_status_active;
 static uint8_t v851_network_mqtt_connected;
+/* 收到的 NetworkState(0x35) 报文计数，供 WiFi 连接流程按"拍"判断 */
+static uint16_t v851_network_state_reports;
+
+uint16_t V851NetworkStateReportCount(void)
+{
+    return v851_network_state_reports;
+}
 
 void V851NetworkStatusReset(void)
 {
@@ -282,6 +290,12 @@ static void V851NetworkApplySegment(const V851TlvSegment *segment)
     }
     if(result == V851_TLV_ITER_END)
     {
+        ++v851_network_state_reports;
+        if(v851_network_state_reports == 1U)
+        {
+            /* 第一次收到 0x35(NetworkState)：主动刷新一次 WiFi 列表 */
+            V851WifiRefreshOnce();
+        }
         status[0] = has_ip ? 1U : 0U;
         status[1] = mqtt_connected ? 1U : 0U;
         write_dgus_vp(V851_NETWORK_STATUS_VP, (uint8_t *)status, 2U);

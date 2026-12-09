@@ -352,6 +352,7 @@ typedef struct
     uint16_t language; /* 1中文 2日语 3韩语 4英语 */
     uint16_t wifi_sta; //0未连接  1已连接
     uint16_t bound;//0未绑定  1已绑定
+    uint8_t wifi_configured; /* 0=未配网(下次开机进49页) 1=已连上或已跳过(进3页) */
     uint8_t popuppage_sta; //1wfii  2bound
     uint8_t passwd[7];
     uint8_t local_password_enabled; /* 0免密码 1校验屏幕操作密码 */

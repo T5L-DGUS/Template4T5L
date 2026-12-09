@@ -17,6 +17,8 @@
 #define V851_WIFI_KEY_LIST_5                     0xAF05U
 #define V851_WIFI_KEY_CONNECT                    0xAA07U
 #define V851_WIFI_KEY_SCAN                       0xAA09U
+#define V851_WIFI_KEY_SKIP                       0xAA0BU   /* 49 页"跳过配网" */
+#define V851_WIFI_KEY_RETRUE                       0xAA0FU
 #define V851_WIFI_KEY_PREVIOUS                   0xAA12U
 #define V851_WIFI_KEY_NEXT                       0xAA13U
 
@@ -47,9 +49,12 @@ static uint8_t xdata v851_wifi_clear_buffer
 
 /* 连接流程状态：1=连接中（此期间忽略重复的连接按键） */
 static uint8_t v851_wifi_connecting;
-static uint32_t v851_wifi_connect_tick;
-/* 点击连接时的 wifi_sta 快照，用于判断状态是否发生变化 */
-static uint16_t v851_wifi_connect_sta_start;
+/* 点击时刻，用于判断收到的 0x35 是否已距点击满 10s */
+static uint32_t v851_wifi_connect_click_tick;
+/* 点击后收到的 NetworkState(0x35) 拍数 */
+static uint8_t v851_wifi_connect_reports;
+/* 已处理到的 NetworkState 计数，用于识别"新的一拍" */
+static uint16_t v851_wifi_report_seen;
 /* 连接结果提示（0x535F）保持计时 */
 static uint8_t v851_wifi_result_pending;
 static uint32_t v851_wifi_result_tick;
@@ -60,6 +65,8 @@ static uint32_t v851_wifi_connect_sta_tick;
 /* 扫描刷新状态：1=刷新中（此期间忽略其它 WiFi 按键） */
 static uint8_t v851_wifi_refreshing;
 static uint32_t v851_wifi_refresh_tick;
+/* 1=已做过"首次收到 0x35 02 后刷新一次" */
+static uint8_t v851_wifi_first_scan_done;
 
 static void V851WifiSwitchIfEnabled(uint8_t flag, uint8_t page)
 {
@@ -134,6 +141,22 @@ static void V851WifiRefreshStart(void)
         write_dgus_vp(V851_WIFI_REFRESH_VP, (uint8_t *)&busy, 1U);
     }
     V851WifiRequestScan();
+}
+
+/* 模块首次上报 NetworkState(0x35 02) 后，主动刷新一次 WiFi 列表（只做一次） */
+void V851WifiRefreshOnce(void)
+{
+    if(v851_wifi_first_scan_done != 0U)
+    {
+        return;
+    }
+    v851_wifi_first_scan_done = 1U;
+    if((v851_wifi_connecting != 0U) || (v851_wifi_refreshing != 0U))
+    {
+        return;
+    }
+    v851_wifi_page_offset = 0U;
+    V851WifiRefreshStart();
 }
 
 /* C3 + wlan0(1)：主动查询一次 wlan0 连接状态 */
@@ -242,11 +265,13 @@ static void V851WifiConnectStart(void)
 {
     uint16_t enable = 1U;
 
-    V851WifiRequestConnect();
-    v851_wifi_connect_sta_start = G_Device_Ctrl.Cfg.wifi_sta;
-    v851_wifi_connect_tick = GetSysTick();
+    v851_wifi_connect_reports = 0U;
+    v851_wifi_report_seen = V851NetworkStateReportCount();
+    v851_wifi_connect_click_tick = GetSysTick();
     v851_wifi_result_pending = 0U;
     v851_wifi_connecting = 1U;
+
+    V851WifiRequestConnect();
     write_dgus_vp(V851_WIFI_CONNECT_ANIM_VP, (uint8_t *)&enable, 1U);
     ShowPopupPageById(V851_WIFI_PAGE_CONNECT_ANIM, sysPOPUP_TOUCH_OVERLAY);
 }
@@ -263,6 +288,12 @@ static void V851WifiConnectFinish(void)
     write_dgus_vp(V851_WIFI_CONNECT_RESULT_VP, (uint8_t *)&result, 1U);
     v851_wifi_result_tick = GetSysTick();
     v851_wifi_result_pending = 1U;
+    /* 只有用户点"连接"且连上，才算配网完成，下次开机进第 3 页（模块自动重连不算） */
+    if(result == 2U)
+    {
+        G_Device_Ctrl.Cfg.wifi_configured = 1U;
+        Start_Once_SaveData();
+    }
     /* 连接成功且在 49 页：回 48 页并模拟按下 0x30A1（弹出二维码绑定界面） */
     if((result == 2U) && (ReadPageId() == V851_WIFI_PAGE_WIFI_SET))
     {
@@ -291,6 +322,14 @@ static void V851WifiSelect(uint8_t list_index)
 
 static void V851WifiHandleKey(uint16_t key)
 {
+    /* 49 页"跳过配网"：记住配网已完成，下次开机进第 3 页（不受连接/刷新状态限制） */
+    if(key == V851_WIFI_KEY_SKIP)
+    {
+        SwitchPageById(3);
+        G_Device_Ctrl.Cfg.wifi_configured = 1U;
+        Start_Once_SaveData();
+        return;
+    }
     /* 一次只允许一个 WiFi 操作：刷新中或连接中，其它 WiFi 按键一律不响应 */
     if((v851_wifi_refreshing != 0U) || (v851_wifi_connecting != 0U))
     {
@@ -298,6 +337,7 @@ static void V851WifiHandleKey(uint16_t key)
     }
     if((key >= V851_WIFI_KEY_LIST_1) && (key <= V851_WIFI_KEY_LIST_5))
     {
+        write_dgus_vp(V851_WIFI_CONNECT_RESULT_VP, "\x00\x00", 1U);
         V851WifiSelect((uint8_t)(key - V851_WIFI_KEY_LIST_1));
     }
     else if(key == V851_WIFI_KEY_CONNECT)
@@ -336,6 +376,14 @@ static void V851WifiHandleKey(uint16_t key)
                                 v851_wifi_page.transit_scan_page);
         V851WifiRefreshStart();
     }
+     else if(key == V851_WIFI_KEY_RETRUE)
+    {
+        SwitchPageById(3);
+        write_dgus_vp(0x535F,"\x00\x00",1);
+        write_dgus_vp(0x04B0,"\x00\x00",1);
+        write_dgus_vp(0x04C0,"\x00\x00",1);
+
+    }
 }
 
 void V851WifiClearCredentials(void)
@@ -368,10 +416,12 @@ void V851WifiInit(void)
     v851_wifi_page.wifi_start_addr=0x1900;
     v851_wifi_page_offset = 0U;
     /* 上电清掉可能残留的连接中动画与结果提示 */
-    v851_wifi_connect_tick = 0UL;
-    v851_wifi_connect_sta_start = 0U;
+    v851_wifi_connect_click_tick = 0UL;
+    v851_wifi_connect_reports = 0U;
+    v851_wifi_report_seen = 0U;
     v851_wifi_result_pending = 0U;
     v851_wifi_result_tick = 0UL;
+    v851_wifi_first_scan_done = 0U;   /* 允许首次收到 0x35 02 后自动刷新一次 */
     V851WifiConnectAnimStop();
     /* 上电复位刷新状态为"刷新完成" */
     // v851_wifi_refresh_tick = 0UL;
@@ -383,6 +433,7 @@ void V851WifiInit(void)
 void V851WifiTask(void)
 {
     uint16_t key;
+    uint16_t count;
     uint32_t tick;
     const uint16_t zero = 0U;
     
@@ -395,30 +446,40 @@ void V851WifiTask(void)
     {
         V851WifiRefreshFail();
     }
-    /* 连接结果以 G_Device_Ctrl.Cfg.wifi_sta 为准：状态变化或 13s 超时即结束 */
+    /* 只用 0x35(NetworkState) 判断连接结果，最终按 G_Device_Ctrl.Cfg.wifi_sta 取值 */
     if(v851_wifi_connecting != 0U)
     {
-        if(G_Device_Ctrl.Cfg.wifi_sta != v851_wifi_connect_sta_start)
+        count = V851NetworkStateReportCount();
+        if(count != v851_wifi_report_seen)
         {
-            if((uint32_t)(tick - v851_wifi_connect_tick) >=
-                8000){
-                    V851WifiConnectFinish();
-                }
+            v851_wifi_report_seen = count;
+            ++v851_wifi_connect_reports;
+            if(v851_wifi_connect_reports >= 2U)
+            {
+                V851WifiConnectFinish();        /* 已等到下一拍：结束 */
+            }
+            else if((uint32_t)(tick - v851_wifi_connect_click_tick) >=
+                    V851_WIFI_CONNECT_FIRST_WAIT_MS)
+            {
+                V851WifiConnectFinish();        /* 这一拍已距点击满 10s：结束 */
+            }
+            /* 否则这一拍距点击不足 10s：忽略，等下一拍再判 */
         }
-        else if((uint32_t)(tick - v851_wifi_connect_tick) >=
-                V851_WIFI_CONNECT_TIMEOUT_MS)
+        else if((uint32_t)(tick - v851_wifi_connect_click_tick) >=
+                V851_WIFI_CONNECT_ARM_TIMEOUT_MS)
         {
-            V851WifiConnectFinish();
+            V851WifiConnectFinish();            /* 兜底：一直收不到 0x35 */
         }
     }
     /* 结果提示保持 2s 后写 0 */
-    if((v851_wifi_result_pending != 0U) &&
-       ((uint32_t)(tick - v851_wifi_result_tick) >=
-        V851_WIFI_CONNECT_RESULT_HOLD_MS))
-    {
-        write_dgus_vp(V851_WIFI_CONNECT_RESULT_VP, (uint8_t *)&zero, 1U);
-        v851_wifi_result_pending = 0U;
-    }
+    // if((v851_wifi_result_pending != 0U) &&
+    //    ((uint32_t)(tick - v851_wifi_result_tick) >=
+    //     V851_WIFI_CONNECT_RESULT_HOLD_MS))
+    // {
+    //     write_dgus_vp(V851_WIFI_CONNECT_RESULT_VP, (uint8_t *)&zero, 1U);
+    //     v851_wifi_result_pending = 0U;
+    // }
+
     read_dgus_vp(V851_WIFI_KEY_ADDR, (uint8_t *)&key, 1U);
     if(key != 0U)
     {
@@ -529,7 +590,8 @@ void V851WifiReceiveFrame(const uint8_t *frame, uint16_t len)
     switch(frame[4])
     {
         case 0x6D:
-            write_dgus_vp(0x600,"\xAA\x09",1);
+            // delay_ms(1500);
+            // write_dgus_vp(0x600,"\xAA\x09",1);
         break;
         case V851_WIFI_CMD_SCAN:
             V851WifiHandleScanResult(frame, len);

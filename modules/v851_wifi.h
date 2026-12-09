@@ -18,8 +18,10 @@
 #define V851_WIFI_CONNECT_ANIM_VP                0x5134UL
 /* 连接状态轮询周期：每 2s 用 C3 读一次 wlan0 连接状态 */
 #define V851_WIFI_CONNECT_STA_POLL_MS            2000UL
-/* 点击"连接"后等待 wifi_sta 变化的最长时间（ms），超时即关闭叠加并结束连接 */
-#define V851_WIFI_CONNECT_TIMEOUT_MS             20000UL
+/* 点击连接后，第一拍 0x35 若距点击不足该时长（ms），视为旧状态，等下一拍再判 */
+#define V851_WIFI_CONNECT_FIRST_WAIT_MS          80000UL
+/* 兜底：点击后一帧 0x35 都收不到，超过该时长（ms）强制结束 */
+#define V851_WIFI_CONNECT_ARM_TIMEOUT_MS         25000UL
 /* 连接结果提示：1=失败 2=成功，保持 RESULT_HOLD_MS 后清 0 */
 #define V851_WIFI_CONNECT_RESULT_VP              0x535FUL
 #define V851_WIFI_CONNECT_RESULT_HOLD_MS         2000UL
@@ -56,6 +58,8 @@ void V851WifiInit(void);
 void V851WifiClearCredentials(void);
 void V851WifiTask(void);
 void V851WifiReceiveFrame(const uint8_t *frame, uint16_t len);
+/* 首次收到 NetworkState(0x35 02) 后主动刷新一次 WiFi 列表，重复调用只生效一次 */
+void V851WifiRefreshOnce(void);
 
 #endif /* v851PROTOCOL_ENABLED */
 

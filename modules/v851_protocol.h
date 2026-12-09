@@ -268,6 +268,8 @@ void V851TlvApplicationFactoryReset(void);
 /* Clear Wi-Fi/MQTT indicators on startup, reset, or a 30-second RX timeout. */
 void V851NetworkStatusReset(void);
 void V851NetworkStatusTask(uint32_t tick);
+/* NetworkState(0x35) 报文计数：WiFi 连接流程按"拍"判断，不依赖 C3 查询 */
+uint16_t V851NetworkStateReportCount(void);
 
 /* Single project-level extension hook; Bootstrap is cached by its implementation. */
 void V851TlvApplicationSegment(uint8_t command,
