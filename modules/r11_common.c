@@ -70,7 +70,7 @@ uint16_t Icon_Overlay_SP_H[10];
 uint16_t Locate_arr[10]; 
 PAGE_S page_st;
 
-uint8_t mp4_name[5][MAX_MP3_NAME_LEN]=0;
+uint8_t mp4_name[5][MAX_MP3_NAME_LEN] = {0};
 uint16_t mp4_name_len[5];
 PLAYER_T r11_player;
 
@@ -385,7 +385,7 @@ void R11HandShakeConnect(void)
 void R11VideoPlayerProcess(void)
 {
     static uint16_t search_retry_count = 10;
-    static uint16_t read_param[6] = 0;     /**@note 需要改为静态变量，因为会多次进入此函数 */
+    static uint16_t read_param[6] = {0};     /**@note 需要改为静态变量，因为会多次进入此函数 */
     uint16_t rotate_angle;
     uint8_t r11_send_buf[6];
     if(video_init_process == VIDEO_PROCESS_UNINIT)
@@ -710,7 +710,8 @@ void R11VideoValueHandle(uint16_t dgus_value)
  */
 static void R11WifiScanResultHandle(uint8_t *frame)
 {
-	uint16_t write_param[4],i,j,zero_arr[32] = 0;
+	uint16_t write_param[4],i,j;
+    uint16_t zero_arr[32] = {0};
 	if(frame[6] == 0x0a)
 	{
 		if(wifi_now_offset > 0)
@@ -825,7 +826,7 @@ static void R11ScanWifi(uint8_t scan_offset)
 
 void UartR11UserWifiProtocol(UART_TYPE *uart,uint8_t *frame, uint16_t len)
 {
-    uint16_t write_param[2] = 0;
+    uint16_t write_param[2] = {0};
     if(frame[0] == 0xAA && frame[1] == 0x55)
     {
         if(len < 6 || len < ((frame[2]<<8|frame[3])+4))
@@ -867,7 +868,7 @@ void R11WifiValueHandle(uint16_t dgus_value)
 {
     uint8_t r11_send_buf[15];
     uint16_t read_param[20];
-    uint16_t write_zero_param[80]=0;
+    uint16_t write_zero_param[80] = {0};
     const uint16_t uint16_port_zero = 0;
     if(dgus_value == keyWIFI_LIST1 || dgus_value == keyWIFI_LIST2 || dgus_value == keyWIFI_LIST3 
         || dgus_value == keyWIFI_LIST4 || dgus_value == keyWIFI_LIST5)
@@ -1083,7 +1084,8 @@ void UartR11UserVideoProtocol(UART_TYPE *uart,uint8_t *frame, uint16_t len)
 void inter_extern1_1_fun_C ( void ) interrupt 2
 {
     uint8_t idata Temp,Index, ADR_H_Bak,ADR_M_Bak,ADR_L_Bak,ADR_INC_Bak,DATA3_Bak,DATA2_Bak,DATA1_Bak,DATA0_Bak,RAMMODE_Bak;
-	uint16_t zero_value = 0;
+	uint16_t zero_value = 0,total_jpg_size,total_jpg_size_Word;
+    uint32_t JpegLaber_DGUSII_VP_Bak;
     state = P1;
     if ( RAMMODE )
     {
@@ -1283,37 +1285,87 @@ void inter_extern1_1_fun_C ( void ) interrupt 2
                                             else
                                             {
 
-												ADR_H = JpegLaber_DGUSII_VP >> 17;
-												ADR_M = JpegLaber_DGUSII_VP >> 9;
-												ADR_L = JpegLaber_DGUSII_VP >> 1;
-												ADR_INC = 0x00;
-												RAMMODE = 0xAF;
-												while ( !APP_ACK );
-												APP_EN = 1;
-												while ( APP_EN );
-												RAMMODE = 0x8F;
-												DATA1 = DATA2;
-												DATA3 = 0x5A;
-												DATA2 = 0xA5;
-												//DATA1 = 0xFF;
-												DATA0 = 0xFE;
-												APP_EN = 1;
-												while ( APP_EN );
-												RAMMODE = 0x00;
+                                                //在这里查询一次，如果GUI在忙就等待1ms再次查询
+                                                #ifdef Judge_GUI_BUSY
 
-
-                                                while (DATA1 == 0x00 && DATA0 == 0x01)
+                                                //  GUI 忙状态
+                                                ADR_H = 0x00;
+                                                ADR_M = 0x00 >> 9;
+                                                ADR_L = 0x15 >> 1;
+                                                ADR_INC = 0x00;
+                                                RAMMODE = 0xAF;
+                                                while ( !APP_ACK );
+                                                APP_EN = 1;
+                                                while ( APP_EN );
+                                                //RAMMODE = 0x00;
+                                                while ( DATA1 == 0x00 && DATA0 == 0x01 )
                                                 {
-                                                    delay_ms(1);
-                                                    RAMMODE = 0xAF;
-                                                    while (!APP_ACK)
-                                                        ;
-                                                    APP_EN = 1;
-                                                    while (APP_EN)
-                                                        ;
+
                                                     RAMMODE = 0x00;
+                                                    delay_us ( 100 );
+                                                    RAMMODE = 0xAF;
+                                                    while ( !APP_ACK );
+                                                    APP_EN = 1;
+                                                    while ( APP_EN );
+                                                    //RAMMODE = 0x00;
                                                 }
-                                                
+                                                #endif
+                                                JpegLaber_DGUSII_VP_Bak = Icon_Overlay_SP_VP[Index^0x01];
+                                                ADR_H = JpegLaber_DGUSII_VP_Bak >> 17;
+                                                ADR_M = JpegLaber_DGUSII_VP_Bak >> 9;
+                                                ADR_L = JpegLaber_DGUSII_VP_Bak >> 1;
+                                                ADR_INC = 0x00;
+                                                do
+                                                {
+                                                    RAMMODE = 0xAF;
+                                                    while ( !APP_ACK );
+                                                    APP_EN = 1;
+                                                    while ( APP_EN );
+                                                    if ( DATA2 != 0xAA )
+                                                    {
+                                                        break;
+                                                    }
+                                                    RAMMODE = 0x00;
+                                                    delay_ms ( 1 );
+                                                }
+                                                while ( 1 );
+                                                RAMMODE = 0x8F;
+                                                DATA3 = 0x5A;
+                                                DATA2 = 0x00;
+                                                APP_EN = 1;
+                                                while ( APP_EN );
+
+
+
+
+                                            
+                                                ADR_H = JpegLaber_DGUSII_VP >> 17;
+                                                ADR_M = JpegLaber_DGUSII_VP >> 9;
+                                                ADR_L = JpegLaber_DGUSII_VP >> 1;
+                                                ADR_INC = 0x00;
+
+                                                RAMMODE = 0x8F;
+                                                DATA3 = 0x5A;
+                                                DATA2 = 0xA5;
+                                                DATA1 = 0xFF;
+                                                DATA0 = 0xFE;
+
+                                                // total_jpg_size_Word = ( uint16_t ) ( total_jpg_size >> 1 );
+                                                // if ( total_jpg_size % 4 )
+                                                // {
+                                                //     total_jpg_size_Word++;
+                                                // }
+                                                // if ( total_jpg_size_Word & 1 )
+                                                // {
+                                                //     total_jpg_size_Word++;
+                                                // }
+                                                // DATA1 = total_jpg_size_Word >> 8;
+                                                // DATA0 = total_jpg_size_Word & 0xFF;
+                                                APP_EN = 1;
+                                                while ( APP_EN );
+                                                //RAMMODE = 0x00;
+
+
                                                 ADR_H = Icon_Overlay_SP[Index] >> 17;
                                                 ADR_M = Icon_Overlay_SP[Index] >> 9;
                                                 ADR_L = Icon_Overlay_SP[Index] >> 1;
@@ -1346,7 +1398,8 @@ void inter_extern1_1_fun_C ( void ) interrupt 2
                                                 while ( APP_EN );
                                                 RAMMODE = 0x00;
 
-               
+
+
 
 
                                                 if ( Icon_Num == 1 ||Icon_Num == 2 )
@@ -1356,11 +1409,10 @@ void inter_extern1_1_fun_C ( void ) interrupt 2
                                                 #if sysBEAUTY_MODE_ENABLED
                                                 else
                                                 {
-													
-													if(Icon_Num == r11_state.now_choose_pic+5)
-													{
-														r11_state.pic_capture_flag = 1;
-													}
+                                                    if(Icon_Num == r11_state.now_choose_pic+5)
+                                                    {
+                                                        r11_state.pic_capture_flag = 1;
+                                                    }
                                                     Pic_Count[ ( Icon_Num-1 )]++;
                                                 }
                                                 #endif /* sysBEAUTY_MODE_ENABLED */
@@ -1395,37 +1447,86 @@ void inter_extern1_1_fun_C ( void ) interrupt 2
                                             else
                                             {
 
-												ADR_H = JpegLaber_DGUSII_VP >> 17;
-												ADR_M = JpegLaber_DGUSII_VP >> 9;
-												ADR_L = JpegLaber_DGUSII_VP >> 1;
-												ADR_INC = 0x00;
-												
-												RAMMODE = 0xAF;
-												while ( !APP_ACK );
-												APP_EN = 1;
-												while ( APP_EN );
-												RAMMODE = 0x8F;
-												DATA1 = DATA2;
-												DATA3 = 0x5A;
-												DATA2 = 0xA5;
-												//DATA1 = 0xFF;
-												DATA0 = 0xFE;
-												APP_EN = 1;
-												while ( APP_EN );
-												RAMMODE = 0x00;
+                                                //在这里查询一次，如果GUI在忙就等待1ms再次查询
+                                                #ifdef Judge_GUI_BUSY
 
-                                                
-                                                while (DATA1 == 0x00 && DATA0 == 0x01)
+                                                //  GUI 忙状态
+                                                ADR_H = 0x00;
+                                                ADR_M = 0x00 >> 9;
+                                                ADR_L = 0x15 >> 1;
+                                                ADR_INC = 0x00;
+                                                RAMMODE = 0xAF;
+                                                while ( !APP_ACK );
+                                                APP_EN = 1;
+                                                while ( APP_EN );
+                                                //RAMMODE = 0x00;
+                                                while ( DATA1 == 0x00 && DATA0 == 0x01 )
                                                 {
-                                                    delay_ms(1);
-                                                    RAMMODE = 0xAF;
-                                                    while (!APP_ACK)
-                                                        ;
-                                                    APP_EN = 1;
-                                                    while (APP_EN)
-                                                        ;
+
                                                     RAMMODE = 0x00;
+                                                    delay_us ( 100 );
+                                                    RAMMODE = 0xAF;
+                                                    while ( !APP_ACK );
+                                                    APP_EN = 1;
+                                                    while ( APP_EN );
+                                                    //RAMMODE = 0x00;
                                                 }
+                                                #endif
+                                                JpegLaber_DGUSII_VP_Bak = Icon_Overlay_SP_VP[Index^0x01];
+                                                ADR_H = JpegLaber_DGUSII_VP_Bak >> 17;
+                                                ADR_M = JpegLaber_DGUSII_VP_Bak >> 9;
+                                                ADR_L = JpegLaber_DGUSII_VP_Bak >> 1;
+                                                ADR_INC = 0x00;
+                                                do
+                                                {
+                                                    RAMMODE = 0xAF;
+                                                    while ( !APP_ACK );
+                                                    APP_EN = 1;
+                                                    while ( APP_EN );
+                                                    if ( DATA2 != 0xAA )
+                                                    {
+                                                        break;
+                                                    }
+                                                    RAMMODE = 0x00;
+                                                    delay_ms ( 1 );
+                                                }
+                                                while ( 1 );
+                                                RAMMODE = 0x8F;
+                                                DATA3 = 0x5A;
+                                                DATA2 = 0x00;
+                                                APP_EN = 1;
+                                                while ( APP_EN );
+
+
+
+
+                                            
+                                                ADR_H = JpegLaber_DGUSII_VP >> 17;
+                                                ADR_M = JpegLaber_DGUSII_VP >> 9;
+                                                ADR_L = JpegLaber_DGUSII_VP >> 1;
+                                                ADR_INC = 0x00;
+
+                                                RAMMODE = 0x8F;
+                                                DATA3 = 0x5A;
+                                                DATA2 = 0xA5;
+                                                DATA1 = 0xFF;
+                                                DATA0 = 0xFE;
+
+                                                // total_jpg_size_Word = ( uint16_t ) ( total_jpg_size >> 1 );
+                                                // if ( total_jpg_size % 4 )
+                                                // {
+                                                //     total_jpg_size_Word++;
+                                                // }
+                                                // if ( total_jpg_size_Word & 1 )
+                                                // {
+                                                //     total_jpg_size_Word++;
+                                                // }
+                                                // DATA1 = total_jpg_size_Word >> 8;
+                                                // DATA0 = total_jpg_size_Word & 0xFF;
+                                                APP_EN = 1;
+                                                while ( APP_EN );
+                                                //RAMMODE = 0x00;
+
 
                                                 ADR_H = Icon_Overlay_SP[Index] >> 17;
                                                 ADR_M = Icon_Overlay_SP[Index] >> 9;
@@ -1470,10 +1571,10 @@ void inter_extern1_1_fun_C ( void ) interrupt 2
                                                 #if sysBEAUTY_MODE_ENABLED
                                                 else
                                                 {
-													if(Icon_Num == r11_state.now_choose_pic+5)
-													{
-														r11_state.pic_capture_flag = 1;
-													}
+                                                    if(Icon_Num == r11_state.now_choose_pic+5)
+                                                    {
+                                                        r11_state.pic_capture_flag = 1;
+                                                    }
                                                     Pic_Count[ ( Icon_Num-1 )]++;
                                                 }
                                                 #endif /* sysBEAUTY_MODE_ENABLED */
