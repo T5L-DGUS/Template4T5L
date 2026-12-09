@@ -566,6 +566,42 @@ static void V851ProtocolReceivePassword(const uint8_t *bytes, uint16_t length)
     memset(values, 0, sizeof(values));
 }
 
+static uint8_t V851ProtocolParseTime(const uint8_t *fields, uint16_t length,
+                                      uint8_t *rtc_command)
+{
+    const uint8_t *value;
+    uint8_t index, position, month, days;
+
+    if((length != (V851_TLV_FIELD_HEADER_SIZE + V851_TIME_SYNC_TEXT_BYTES)) ||
+       (fields[0] != V851_TLV_TAG_TIME_SYNC_DATETIME) ||
+       (fields[1] != 0U) || (fields[2] != V851_TIME_SYNC_TEXT_BYTES)) return 0U;
+    value = fields + V851_TLV_FIELD_HEADER_SIZE;
+    /* The RTC stores a two-digit year in the 2000..2099 century. */
+    if((value[0] != '2') || (value[1] != '0') ||
+       (value[4] != '-') || (value[7] != '-') || (value[10] != ' ') ||
+       (value[13] != ':') || (value[16] != ':')) return 0U;
+    position = 2U;
+    for(index = 2U; index < 8U; ++index)
+    {
+        if((value[position] < '0') || (value[position] > '9') ||
+           (value[position + 1U] < '0') || (value[position + 1U] > '9')) return 0U;
+        rtc_command[index] = (uint8_t)((value[position] - '0') * 10U +
+                                        value[position + 1U] - '0');
+        position += 3U;
+    }
+    month = rtc_command[3];
+    if((month < 1U) || (month > 12U) || (rtc_command[4] < 1U) ||
+       (rtc_command[5] > 23U) || (rtc_command[6] > 59U) ||
+       (rtc_command[7] > 59U)) return 0U;
+    days = 31U;
+    if(month == 2U) days = (rtc_command[2] % 4U == 0U) ? 29U : 28U;
+    else if((month == 4U) || (month == 6U) || (month == 9U) || (month == 11U)) days = 30U;
+    if(rtc_command[4] > days) return 0U;
+    rtc_command[0] = 0x5AU;
+    rtc_command[1] = 0xA5U;
+    return 1U;
+}
+
 void V851ProtocolReceiveFrame(const uint8_t *frame, uint16_t len)
 {
     V851TlvSegment segment;
@@ -575,6 +611,7 @@ void V851ProtocolReceiveFrame(const uint8_t *frame, uint16_t len)
     uint16_t segment_length;
     uint16_t offset;
     uint8_t command;
+    uint8_t rtc_command[8];
 
     if((frame == NULL) || (len < (V851_TLV_FRAME_FIXED_SIZE +
                                   V851_TLV_SEGMENT_HEADER_SIZE)) ||
@@ -636,6 +673,12 @@ void V851ProtocolReceiveFrame(const uint8_t *frame, uint16_t len)
             return;
         }
         if((command == V851_TLV_CMD_PROPERTY) &&
+           (segment.struct_type == V851_TLV_STRUCT_TIME_SYNC) &&
+           (V851ProtocolParseTime(segment.payload, segment.length, rtc_command) == 0U))
+        {
+            return;
+        }
+        if((command == V851_TLV_CMD_PROPERTY) &&
            (((segment.struct_type >= V851_TLV_STRUCT_EXHAUST) &&
              (segment.struct_type <= V851_TLV_STRUCT_FILTER)) ||
             (segment.struct_type == V851_TLV_STRUCT_SETTINGS) ||
@@ -661,6 +704,13 @@ void V851ProtocolReceiveFrame(const uint8_t *frame, uint16_t len)
         segment.length = (uint16_t)(((uint16_t)frame[offset + 1U] << 8) |
                                     frame[offset + 2U]);
         segment.payload = &frame[offset + V851_TLV_SEGMENT_HEADER_SIZE];
+        if((command == V851_TLV_CMD_PROPERTY) &&
+           (segment.struct_type == V851_TLV_STRUCT_TIME_SYNC) &&
+           (V851ProtocolParseTime(segment.payload, segment.length, rtc_command) != 0U))
+        {
+            /* Reuse the local clock-setting path; the RTC task consumes this VP. */
+            write_dgus_vp(0x009CUL, rtc_command, 4U);
+        }
         if((command == V851_TLV_CMD_PROPERTY) &&
            (((segment.struct_type >= V851_TLV_STRUCT_EXHAUST) &&
              (segment.struct_type <= V851_TLV_STRUCT_FILTER)) ||

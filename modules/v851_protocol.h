@@ -39,6 +39,7 @@
 #define V851_TLV_STRUCT_STORAGE                  0x0AU
 #define V851_TLV_STRUCT_PASSWORD_CHANGE          0x0BU
 #define V851_TLV_STRUCT_PASSWORD_RESULT          0x0CU
+#define V851_TLV_STRUCT_TIME_SYNC                0x0DU
 #define V851_TLV_STRUCT_EXHAUST                  0x61U
 #define V851_TLV_STRUCT_LIGHT                    0x62U
 #define V851_TLV_STRUCT_UVB                      0x63U
@@ -68,6 +69,10 @@
 #define V851_PASSWORD_RESULT_OLD_MISMATCH       1U
 #define V851_PASSWORD_RESULT_FORMAT             2U
 #define V851_PASSWORD_RESULT_BUSY               3U
+
+/* TimeSync: ASCII YYYY-MM-DD HH:MM:SS, without a terminating NUL. */
+#define V851_TLV_TAG_TIME_SYNC_DATETIME          0x01U
+#define V851_TIME_SYNC_TEXT_BYTES               19U
 
 /* IndicatorLeds: optional V851 -> T5L switch updates, 0 = off, 1 = on. */
 #define V851_TLV_TAG_MIC_LED                     0x01U

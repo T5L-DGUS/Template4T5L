@@ -62,13 +62,13 @@ void RtcInit(void);
  * @brief RTC时间设置函数
  * @details 将指定的时间数据写入RTC芯片
  * @param[in] prtc_set 时间数据缓冲区指针，不能为NULL
- *                     格式：[年(20xx), 月(1-12), 日(1-31), 星期(0-6), 时(0-23), 分(0-59), 秒(0-59)]
+ *                     十进制格式：[年(0-99，代表2000-2099), 月(1-12), 日(1-31), 星期(忽略), 时(0-23), 分(0-59), 秒(0-59)]
  * @return 无
  * @pre 时间数据必须在有效范围内
  * @post RTC芯片的时间寄存器已更新
  * @note 函数会根据芯片类型执行不同的写入序列
- * @note 时间格式为BCD码，函数内部会进行转换
- * @note 星期值会根据日期自动计算
+ * @note 输入为普通整数，函数内部转换为芯片所需的BCD码
+ * @note 星期根据日期自动计算，RX-8130写入one-hot，SD-2058写入0=周日至6=周六
  * @warning 设置错误的时间可能导致RTC功能异常
  */
 void RtcSetTime(uint8_t *prtc_set);
@@ -92,7 +92,7 @@ void RtcReadTime(void);
  * @return 无
  * @post 完成一次RTC时间同步和命令处理
  * @note 应在主循环中周期性调用，建议间隔RTC_INTERVAL毫秒
- * @note 函数内部调用RtcReadTime()和RtcWriteTime()
+ * @note 先调用RtcWriteTime()，再调用RtcReadTime()，设置后同一轮刷新0x0010
  */
 void RtcTask(void);
 

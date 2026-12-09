@@ -29,7 +29,7 @@
  * @pre 年份为20xx格式的后两位
  * @pre 月份范围1-12，日期范围1-31
  * @post 返回计算得出的星期值
- * @note 使用蔡勒公式：w = (d + [(13*(m+1))/5] + y + [y/4] - [y/100] + [y/400]) mod 7
+ * @note 蔡勒公式结果加6后模7，将0=周六转换为0=周日
  * @note 1月和2月按上一年的13月和14月计算
  * @warning 输入的日期必须是有效日期，否则结果不准确
  */
@@ -45,7 +45,7 @@ static uint8_t RtcCalcWeek(uint8_t *prtc_set)
         month += 12;
         year--;
     }
-    week = (day + (13 * (month + 1)) / 5 + year + (year / 4) - (year / 100) + (year / 400)) % 7 + 1;
+    week = (day + (13 * (month + 1)) / 5 + year + (year / 4) - (year / 100) + (year / 400) + 6) % 7;
     return week;
 }
 
@@ -59,7 +59,7 @@ static uint8_t RtcCalcWeek(uint8_t *prtc_set)
  * @post prtc_out包含转换后的标准时间格式数据
  * @note 输出格式：[年, 月, 日, 星期, 时, 分, 秒, 保留]
  * @note 自动进行BCD到十六进制的转换
- * @note 星期值会减1以从0开始计数
+ * @note 星期按日期重新计算，避免旧的或损坏的芯片星期寄存器影响显示
  */
 static void RtcGetTime(uint8_t *prtc_get,uint8_t *prtc_out)
 {
@@ -68,13 +68,7 @@ static void RtcGetTime(uint8_t *prtc_get,uint8_t *prtc_out)
     {
         prtc_out[i] = rtcBCD_2_HEX(prtc_get[6-i]);
     }
-    if((prtc_get[3] & 0x07) == 0U)
-    {
-        prtc_out[3] = 0U;
-    }else
-    {
-        prtc_out[3] = (prtc_get[3] & 0x07) - 1;
-    }
+    prtc_out[3] = RtcCalcWeek(prtc_out);
     for(i = 4; i < 7; i++)
     {
         prtc_out[i] = rtcBCD_2_HEX(prtc_get[6-i]);
@@ -87,19 +81,19 @@ static void RtcGetTime(uint8_t *prtc_get,uint8_t *prtc_out)
 void RtcSetTime(uint8_t *prtc_set)
 {
     uint8_t write_param[7];
+    uint8_t i;
     I2cWriteSingleByte(0x30, 0x00); 
     write_param[0] = 0x48; 
     write_param[1] = 0x00;
     write_param[2] = 0x40;
     write_param[3] = 0x10;
     I2cWriteMultipleBytes(0x1c, write_param, 4);
-    write_param[0] = prtc_set[6];
-    write_param[1] = prtc_set[5];
-    write_param[2] = prtc_set[4];
-    write_param[3] = prtc_set[3];
-    write_param[4] = prtc_set[2];
-    write_param[5] = prtc_set[1];
-    write_param[6] = prtc_set[0];
+    for(i = 0U; i < 7U; ++i)
+    {
+        write_param[i] = rtcHEX_2_BCD(prtc_set[6U - i]);
+    }
+    /* RX-8130 WEEK is one-hot: Sunday=01h through Saturday=40h. */
+    write_param[3] = (uint8_t)(1U << RtcCalcWeek(prtc_set));
     I2cWriteMultipleBytes(0x10, write_param, 7);
     write_param[0] = 0x00;
     write_param[1] = 0x10;
@@ -110,7 +104,7 @@ void RtcSetTime(uint8_t *prtc_set)
 void RtcInit(void)
 {
     uint8_t reset_status;
-    uint8_t write_param[7] = {0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x20};
+    uint8_t write_param[7] = {20, 1, 1, 0, 0, 0, 0};
     GPIO_BYTE_SET_OUT(i2cGPIO_SFR_PORTMDOUT, (1 << i2cSDA_GPIO_PIN) | (1 << i2cSCL_GPIO_PIN));
     reset_status = I2cReadSingleByte(0x1d);
     if((reset_status & 0x02) == 0x02)
@@ -134,18 +128,18 @@ void RtcSetTime(uint8_t *prtc_set)
 {
     uint8_t write_param[7];
     uint8_t read_param[2];
+    uint8_t i;
     I2cReadMultipleBytes(0x0f, read_param, 2);
     read_param[0] |= 0x84;
     read_param[1] |= 0x80;
     I2cWriteSingleByte(0x10, read_param[1]);
     I2cWriteSingleByte(0x0f, read_param[0]);
-    write_param[0] = prtc_set[6];
-    write_param[1] = prtc_set[5];
-    write_param[2] = 0x80;
-    write_param[3] = prtc_set[3] % 7;
-    write_param[4] = prtc_set[2];
-    write_param[5] = prtc_set[1];
-    write_param[6] = prtc_set[0];
+    for(i = 0U; i < 7U; ++i)
+    {
+        write_param[i] = rtcHEX_2_BCD(prtc_set[6U - i]);
+    }
+    write_param[2] |= 0x80U; /* SD-2058: 24-hour mode. */
+    write_param[3] = RtcCalcWeek(prtc_set);
     I2cWriteMultipleBytes(0x00, write_param, 7);
     read_param[0] &= ~0x84;
     read_param[1] &= ~0x80;
@@ -157,7 +151,7 @@ void RtcSetTime(uint8_t *prtc_set)
 void RtcInit(void)
 {
     uint8_t read_param[2];
-    uint8_t write_param[7] = {0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x20};
+    uint8_t write_param[7] = {20, 1, 1, 0, 0, 0, 0};
     GPIO_BYTE_SET_OUT(i2cGPIO_SFR_PORTMDOUT, (1 << i2cSDA_GPIO_PIN) | (1 << i2cSCL_GPIO_PIN));
 
     I2cReadMultipleBytes(0x0f, read_param, 2);
@@ -172,6 +166,7 @@ void RtcInit(void)
         read_param[0] |= 0x84;
         I2cWriteSingleByte(0x10, read_param[1]);
         I2cWriteSingleByte(0x0f, read_param[0]);
+        RtcSetTime(write_param);
     } 
 }
 
@@ -180,6 +175,7 @@ void RtcReadTime(void)
 {
     uint8_t read_param[8],write_param[8];
     I2cReadMultipleBytes(0x00, read_param, 7);
+    read_param[2] &= 0x3FU; /* Exclude SD-2058's 24-hour mode bit. */
     RtcGetTime(read_param, write_param);
     write_dgus_vp(0x0010, write_param, 4);
 }
@@ -211,18 +207,13 @@ void RtcReadTime(void)
 void RtcWriteTime(void)
 {
     uint8_t read_param[8],write_param[8];
-    uint8_t i;
     read_dgus_vp(0x009c, read_param, 4);
     if(read_param[0] == 0x5a && read_param[1] == 0xa5)
     {
         memcpy(write_param, read_param + 2, 3);
-        write_param[3] = RtcCalcWeek(write_param);
+        write_param[3] = 0U; /* RtcSetTime derives the weekday from the date. */
         memcpy(write_param + 4, read_param + 5, 3);
         write_param[7] = 0;
-        for(i=0;i<8;i++)
-        {
-            write_param[i] = rtcHEX_2_BCD(write_param[i]);
-        }
         RtcSetTime(write_param);
         memset(read_param, 0, 2);
         write_dgus_vp(0x009c, read_param, 1);
@@ -232,6 +223,6 @@ void RtcWriteTime(void)
 
 void RtcTask(void)
 {
-    RtcReadTime();
     RtcWriteTime();
+    RtcReadTime();
 }
