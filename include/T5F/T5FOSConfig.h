@@ -136,8 +136,8 @@ typedef            long			int32_t;
 
 /* V851工厂信息：仅首次初始化空白Flash时使用，已有配置不随固件更新。 */
 #define v851FACTORY_SALES_COUNTRY        "CN"
-#define v851FACTORY_PRODUCT_KEY          "MCQX_QXY03"
-#define v851FACTORY_MODEL                "QXY03"
+#define v851FACTORY_PRODUCT_KEY          "MCQX_QXM03"
+#define v851FACTORY_MODEL                "QXM03"
 #define v851FACTORY_HARDWARE_VERSION     "HW-V1.0"
 #define v851FACTORY_FIRMWARE_VERSION     "FW-V1.0.0"
 

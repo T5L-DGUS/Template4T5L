@@ -11,7 +11,7 @@
 
 #include <string.h>
 
-#pragma optimize(8, size)
+#pragma optimize(9, size)
 
 #define V851_TLV_TX_DEPTH                         2U
 #define V851_WIFI_TX_DEPTH                        2U
@@ -67,6 +67,126 @@ static uint32_t v851_alarm_scan_tick;
 
 static uint8_t v851_startup_pending;
 static uint8_t v851_peer_boot_received;
+static uint8_t v851_version_pending;
+static V851FirmwareUpgradeState v851_upgrade_state;
+static uint32_t v851_upgrade_tick;
+static uint8_t v851_upgrade_handoff;
+
+uint8_t V851ProtocolRequestVersion(void)
+{
+    if((v851_version_pending != 0U) ||
+       (v851_upgrade_state == V851_UPGRADE_ACCEPTED) ||
+       (V851ProtocolFactoryResetBusy() != 0U) ||
+       (v851_password_reset_pending != 0U))
+    {
+        return 0U;
+    }
+    v851_version_pending = 1U;
+    return 1U;
+}
+
+uint8_t V851ProtocolRequestUpgrade(void)
+{
+    if((v851_upgrade_state == V851_UPGRADE_QUEUED) ||
+       (v851_upgrade_state == V851_UPGRADE_WAITING) ||
+       (v851_upgrade_state == V851_UPGRADE_ACCEPTED) ||
+       (V851ProtocolFactoryResetBusy() != 0U) ||
+       (v851_password_reset_pending != 0U))
+    {
+        return 0U;
+    }
+    v851_upgrade_state = V851_UPGRADE_QUEUED;
+    return 1U;
+}
+
+void V851ProtocolCancelUpgrade(void)
+{
+    if(v851_upgrade_handoff == 0U)
+    {
+        v851_upgrade_state = V851_UPGRADE_IDLE;
+    }
+}
+
+V851FirmwareUpgradeState V851ProtocolUpgradeState(void)
+{
+    return v851_upgrade_state;
+}
+
+static void V851ProtocolUpgradeTimeout(uint32_t tick)
+{
+    if((v851_upgrade_state == V851_UPGRADE_WAITING) &&
+       ((uint32_t)(tick - v851_upgrade_tick) >= V851_UPGRADE_TIMEOUT_MS))
+    {
+        v851_upgrade_state = V851_UPGRADE_TIMEOUT;
+    }
+}
+
+static void V851ProtocolReceiveFirmware(const uint8_t *frame, uint16_t len)
+{
+    if(len < 6U)
+    {
+        return;
+    }
+    if(frame[4] == V851_CMD_VERSION)
+    {
+        /* n is one byte; validate the complete frame before touching the VP. */
+        if(len == (uint16_t)(6U + (uint16_t)frame[5]))
+        {
+            V851FirmwareApplyVersion(&frame[6], frame[5]);
+        }
+        return;
+    }
+    V851ProtocolUpgradeTimeout(GetSysTick());
+    if((len != 6U) || (frame[5] > 1U) ||
+       (v851_upgrade_state != V851_UPGRADE_WAITING))
+    {
+        return;
+    }
+    v851_upgrade_state = (frame[5] == 1U) ?
+        V851_UPGRADE_ACCEPTED : V851_UPGRADE_REJECTED;
+}
+
+static uint8_t V851ProtocolServiceFirmwareTx(void)
+{
+    uint8_t frame[6] = {0xAAU, 0x55U, 0U, 2U, V851_CMD_VERSION, 1U};
+
+    if(v851_upgrade_state == V851_UPGRADE_QUEUED)
+    {
+        frame[4] = V851_CMD_UPGRADE;
+        UartSendData(&Uart4, frame, sizeof(frame));
+        v851_upgrade_tick = GetSysTick();
+        v851_upgrade_state = V851_UPGRADE_WAITING;
+        return 1U;
+    }
+    if(v851_version_pending != 0U)
+    {
+        UartSendData(&Uart4, frame, sizeof(frame));
+        v851_version_pending = 0U;
+        return 1U;
+    }
+    return 0U;
+}
+
+static uint8_t V851ProtocolServiceUpgrade(uint32_t tick)
+{
+    uint8_t control_word[4] = {0x5AU, 0xA5U, 0x5AU, 0xA5U};
+
+    V851ProtocolUpgradeTimeout(tick);
+    if(v851_upgrade_state != V851_UPGRADE_ACCEPTED)
+    {
+        return 0U;
+    }
+    /* Stop application TX and let the current frame drain before Flash/reset. */
+    if((v851_upgrade_handoff == 0U) && (Uart4.TxBusy == 0U) &&
+       (Uart4.TxHead == Uart4.TxTail))
+    {
+        v851_upgrade_handoff = 1U;
+        SwitchPageById(25U);
+        /* BootHandoffTask persists this command and then performs the reset. */
+        write_dgus_vp(0x0020U, control_word, 2U);
+    }
+    return 1U;
+}
 
 uint8_t V851ProtocolPeerBootReceived(void)
 {
@@ -613,8 +733,7 @@ void V851ProtocolReceiveFrame(const uint8_t *frame, uint16_t len)
     uint8_t command;
     uint8_t rtc_command[8];
 
-    if((frame == NULL) || (len < (V851_TLV_FRAME_FIXED_SIZE +
-                                  V851_TLV_SEGMENT_HEADER_SIZE)) ||
+    if((frame == NULL) || (len < V851_TLV_FRAME_FIXED_SIZE) ||
        (len > V851_TLV_FRAME_MAX) ||
        (frame[0] != V851_FRAME_MAGIC_HIGH) ||
        (frame[1] != V851_FRAME_MAGIC_LOW))
@@ -624,8 +743,16 @@ void V851ProtocolReceiveFrame(const uint8_t *frame, uint16_t len)
     declared_length = (uint16_t)(((uint16_t)frame[2] << 8) | frame[3]);
     command = frame[4];
     /* V851 RX length includes the command byte: total = 4 + length. */
-    if((declared_length !=
-        (uint16_t)(len - V851_TLV_RX_LENGTH_BASE_SIZE)) ||
+    if(declared_length != (uint16_t)(len - V851_TLV_RX_LENGTH_BASE_SIZE))
+    {
+        return;
+    }
+    if((command == V851_CMD_VERSION) || (command == V851_CMD_UPGRADE))
+    {
+        V851ProtocolReceiveFirmware(frame, len);
+        return;
+    }
+    if((len < (V851_TLV_FRAME_FIXED_SIZE + V851_TLV_SEGMENT_HEADER_SIZE)) ||
         ((command != V851_TLV_CMD_PROPERTY) &&
          (command != V851_TLV_CMD_FACTORY) &&
          (command != V851_TLV_CMD_BOOTSTRAP_RESULT) &&
@@ -811,10 +938,12 @@ void V851ProtocolRequestFactoryReset(void)
     uint8_t index;
     uint8_t kept;
 
-    if(V851ProtocolFactoryResetBusy() != 0U)
+    if((V851ProtocolFactoryResetBusy() != 0U) || (v851_upgrade_handoff != 0U))
     {
         return;
     }
+    V851ProtocolCancelUpgrade();
+    v851_version_pending = 0U;
     v851_password_last_valid = 0U;
     v851_password_reset_pending = 1U;
     memset(v851_password_last_values, 0, sizeof(v851_password_last_values));
@@ -1149,6 +1278,11 @@ static void V851ProtocolServiceTx(void)
     {
         return;
     }
+    if((V851ProtocolFactoryResetBusy() == 0U) &&
+       (V851ProtocolServiceFirmwareTx() != 0U))
+    {
+        return;
+    }
     /* Let 0x39 drain and local Flash restore finish before password replies. */
     if((v851_password_tx_count != 0U) &&
        (v851_password_reset_pending == 0U) && (V851ProtocolFactoryResetBusy() == 0U))
@@ -1219,6 +1353,11 @@ void V851ProtocolInit(void)
     v851_alarm_scan_tick = tick;
     v851_startup_pending = 1U;
     v851_peer_boot_received = 0U;
+    v851_version_pending = 0U;
+    v851_upgrade_state = V851_UPGRADE_IDLE;
+    v851_upgrade_tick = tick;
+    v851_upgrade_handoff = 0U;
+    V851FirmwareVersionReset();
     V851NetworkStatusReset();
 }
 
@@ -1228,6 +1367,10 @@ void V851ProtocolTask(void)
 
     tick = GetSysTick();
     V851NetworkStatusTask(tick);
+    if(V851ProtocolServiceUpgrade(tick) != 0U)
+    {
+        return;
+    }
     /* Leave one task turn idle after the final byte before local flash work. */
     if(v851_factory_reset_draining != 0U)
     {

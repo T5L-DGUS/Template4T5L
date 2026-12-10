@@ -9,6 +9,10 @@
 
 #define V851_FRAME_MAGIC_HIGH                    0xAAU
 #define V851_FRAME_MAGIC_LOW                     0x55U
+/* Raw firmware commands: BE16 length includes command and payload; no CRC. */
+#define V851_CMD_VERSION                         0xF3U
+#define V851_CMD_UPGRADE                         0xF4U
+#define V851_UPGRADE_TIMEOUT_MS                  5000UL
 #define V851_TLV_CMD_PROPERTY                    0x35U
 #define V851_TLV_CMD_FACTORY                     0x36U
 #define V851_TLV_CMD_SNAPSHOT                    0x37U
@@ -225,8 +229,27 @@ typedef enum
     V851_TLV_ITER_INVALID = 2
 } V851TlvIterResult;
 
+typedef enum
+{
+    V851_UPGRADE_IDLE = 0,
+    V851_UPGRADE_QUEUED,
+    V851_UPGRADE_WAITING,
+    V851_UPGRADE_ACCEPTED,
+    V851_UPGRADE_REJECTED,
+    V851_UPGRADE_TIMEOUT
+} V851FirmwareUpgradeState;
+
 void V851ProtocolInit(void);
 void V851ProtocolTask(void);
+/* Return 1 when queued; return 0 while already pending or resetting. */
+uint8_t V851ProtocolRequestVersion(void);
+uint8_t V851ProtocolRequestUpgrade(void);
+/* Cancellation is possible until the BOOT control word has been written. */
+void V851ProtocolCancelUpgrade(void);
+V851FirmwareUpgradeState V851ProtocolUpgradeState(void);
+/* Application display hooks: F3 updates the latest version, not the current one. */
+void V851FirmwareApplyVersion(const uint8_t *version, uint8_t length);
+void V851FirmwareVersionReset(void);
 /* Latched until local init; means a peer startup notice was received, not online. */
 uint8_t V851ProtocolPeerBootReceived(void);
 void V851ProtocolRequestFactoryReport(void);

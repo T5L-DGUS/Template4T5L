@@ -2442,7 +2442,9 @@ void key_scanf(void)
             Set_Input(26, 1);
             break;
         case 0x2003: // 进入系统版本号界面
-
+#if v851PROTOCOL_ENABLED
+            (void)V851ProtocolRequestVersion();
+#endif
             break;
         case 0x26A1:
             Set_Input(26, 1);
@@ -2570,16 +2572,15 @@ void key_scanf(void)
             break;
 
         case 0x2301:
-            read_dgus_vp(0x609, (uint8_t *)&key_value, 1);
-            if (key_value == 79)
-            {
-                // 立即更新
-                SwitchPageById(25);
-            }
+            /* Wait for V851 permission before entering the upgrade flow. */
+#if v851PROTOCOL_ENABLED
+            (void)V851ProtocolRequestUpgrade();
+#endif
             break;
         case 0x2502:
-            // 退出更新
-
+#if v851PROTOCOL_ENABLED
+            V851ProtocolCancelUpgrade();
+#endif
             break;
         case 0x5200:
             ClosePopupPage();

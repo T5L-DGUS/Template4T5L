@@ -539,6 +539,16 @@ void UartReadFrame(UART_TYPE *uart)
                             (uint16_t)(body_len +
                                        V851_TLV_RX_LENGTH_BASE_SIZE);
                     }
+                    else if((command == V851_CMD_VERSION) ||
+                            (command == V851_CMD_UPGRADE))
+                    {
+                        if((body_len < 2U) || (body_len > 257U))
+                        {
+                            i--;
+                            continue;
+                        }
+                        one_frame_len = (uint16_t)(body_len + 4U);
+                    }
                     else if((command == V851_WIFI_CMD_SCAN) ||
                             (command == V851_WIFI_CMD_CONNECT) ||
                             (command == V851_WIFI_CMD_CONNECT_STA) ||
@@ -565,7 +575,9 @@ void UartReadFrame(UART_TYPE *uart)
                     if((command == V851_TLV_CMD_PROPERTY) ||
                        (command == V851_TLV_CMD_FACTORY) ||
                        (command == V851_TLV_CMD_BOOTSTRAP_RESULT) ||
-                       (command == V851_TLV_CMD_BOOTSTRAP_RESULT_COMPAT))
+                       (command == V851_TLV_CMD_BOOTSTRAP_RESULT_COMPAT) ||
+                       (command == V851_CMD_VERSION) ||
+                       (command == V851_CMD_UPGRADE))
                     {
                         V851ProtocolReceiveFrame(&frame[frame_offset],
                                                  one_frame_len);

@@ -6,6 +6,9 @@
 #include <string.h>
 #include "t5l_stc.h"
 #include "v851_wifi.h"
+
+#pragma optimize(9, size)
+
 #define V851_BOOTSTRAP_QR_VP_ADDR                0x5500U
 #define V851_BOOTSTRAP_QR_VP_WORDS               64U
 #define V851_BOOTSTRAP_QR_BYTES                  \
@@ -135,6 +138,34 @@ const V851BootstrapResult *V851BootstrapResultGet(void)
 #define V851_FIRMWARE_LATEST_VP                  0x53A0U
 #define V851_FIRMWARE_VP_WORDS                   16U
 
+static uint8_t v851_firmware_version_received;
+
+void V851FirmwareVersionReset(void)
+{
+    v851_firmware_version_received = 0U;
+}
+
+void V851FirmwareApplyVersion(const uint8_t *version, uint8_t length)
+{
+    uint8_t text[V851_FIRMWARE_VP_WORDS * 2U];
+
+    if((version == NULL) && (length != 0U))
+    {
+        return;
+    }
+    memset(text, 0, sizeof(text));
+    if(length >= sizeof(text))
+    {
+        length = sizeof(text) - 1U;
+    }
+    if(length != 0U)
+    {
+        memcpy(text, version, length);
+    }
+    write_dgus_vp(V851_FIRMWARE_LATEST_VP, text, V851_FIRMWARE_VP_WORDS);
+    v851_firmware_version_received = 1U;
+}
+
 static void V851FirmwareApplySegment(const V851TlvSegment *segment)
 {
     V851TlvFieldCursor cursor;
@@ -157,7 +188,7 @@ static void V851FirmwareApplySegment(const V851TlvSegment *segment)
     V851TlvFieldCursorInit(&cursor, segment->payload, segment->length);
     while(V851TlvFieldNext(&cursor, &field) == V851_TLV_ITER_FIELD)
     {
-        /* V851 tag 0x04 is the actual current version; mirror both displays. */
+        /* Mirror the current version only until F3 supplies the latest one. */
         if(field.tag != V851_TLV_TAG_CURRENT_FW_VERSION)
         {
             continue;
@@ -173,7 +204,10 @@ static void V851FirmwareApplySegment(const V851TlvSegment *segment)
             memcpy(text, field.value, length);
         }
         write_dgus_vp(V851_FIRMWARE_CURRENT_VP, text, V851_FIRMWARE_VP_WORDS);
-        write_dgus_vp(V851_FIRMWARE_LATEST_VP, text, V851_FIRMWARE_VP_WORDS);
+        if(v851_firmware_version_received == 0U)
+        {
+            write_dgus_vp(V851_FIRMWARE_LATEST_VP, text, V851_FIRMWARE_VP_WORDS);
+        }
     }
 }
 
