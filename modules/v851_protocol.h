@@ -234,6 +234,7 @@ typedef enum
     V851_UPGRADE_IDLE = 0,
     V851_UPGRADE_QUEUED,
     V851_UPGRADE_WAITING,
+    /* V851 is preparing the download; only its later command may reboot. */
     V851_UPGRADE_ACCEPTED,
     V851_UPGRADE_REJECTED,
     V851_UPGRADE_TIMEOUT
@@ -244,7 +245,7 @@ void V851ProtocolTask(void);
 /* Return 1 when queued; return 0 while already pending or resetting. */
 uint8_t V851ProtocolRequestVersion(void);
 uint8_t V851ProtocolRequestUpgrade(void);
-/* Cancellation is possible until the BOOT control word has been written. */
+/* Cancel local negotiation only; this cannot cancel V851's download/reset. */
 void V851ProtocolCancelUpgrade(void);
 V851FirmwareUpgradeState V851ProtocolUpgradeState(void);
 /* Application display hooks: F3 updates the latest version, not the current one. */

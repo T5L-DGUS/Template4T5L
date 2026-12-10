@@ -7,6 +7,15 @@
 
 #pragma optimize(8, size)
 
+/* Only the other known environment is migrated; custom identities stay intact. */
+#if v851FACTORY_TEST_ENV == 1
+#define V851_FACTORY_MIGRATE_PRODUCT_KEY "MCQX_QXM03"
+#define V851_FACTORY_MIGRATE_MODEL       "QXM03"
+#else
+#define V851_FACTORY_MIGRATE_PRODUCT_KEY "MCQX_QXY03"
+#define V851_FACTORY_MIGRATE_MODEL       "QXY03"
+#endif
+
 typedef char V851FactoryCountryLengthCheck[
     ((sizeof(v851FACTORY_SALES_COUNTRY) > 1U) &&
      (sizeof(v851FACTORY_SALES_COUNTRY) <= 8U)) ? 1 : -1];
@@ -112,11 +121,14 @@ void V851FactoryInit(void)
     }
     if(V851FactoryValidate() != 0U)
     {
-        /* Migrate only the exact legacy identity, including each final NUL. */
+        /* Match the other environment exactly, including each final NUL.
+         * An identity already in the selected environment is never rewritten. */
         if((memcmp(&v851_factory_record[V851_FACTORY_PRODUCT_OFFSET],
-                   "MCQX_QXY03", sizeof("MCQX_QXY03")) != 0) ||
+                   V851_FACTORY_MIGRATE_PRODUCT_KEY,
+                   sizeof(V851_FACTORY_MIGRATE_PRODUCT_KEY)) != 0) ||
            (memcmp(&v851_factory_record[V851_FACTORY_MODEL_OFFSET],
-                   "QXY03", sizeof("QXY03")) != 0))
+                   V851_FACTORY_MIGRATE_MODEL,
+                   sizeof(V851_FACTORY_MIGRATE_MODEL)) != 0))
         {
             v851_factory_valid = 1U;
             return;

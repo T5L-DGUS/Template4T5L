@@ -70,7 +70,7 @@ static uint8_t v851_peer_boot_received;
 static uint8_t v851_version_pending;
 static V851FirmwareUpgradeState v851_upgrade_state;
 static uint32_t v851_upgrade_tick;
-static uint8_t v851_upgrade_handoff;
+static uint8_t v851_upgrade_page_pending;
 
 uint8_t V851ProtocolRequestVersion(void)
 {
@@ -101,10 +101,8 @@ uint8_t V851ProtocolRequestUpgrade(void)
 
 void V851ProtocolCancelUpgrade(void)
 {
-    if(v851_upgrade_handoff == 0U)
-    {
-        v851_upgrade_state = V851_UPGRADE_IDLE;
-    }
+    v851_upgrade_state = V851_UPGRADE_IDLE;
+    v851_upgrade_page_pending = 0U;
 }
 
 V851FirmwareUpgradeState V851ProtocolUpgradeState(void)
@@ -144,6 +142,7 @@ static void V851ProtocolReceiveFirmware(const uint8_t *frame, uint16_t len)
     }
     v851_upgrade_state = (frame[5] == 1U) ?
         V851_UPGRADE_ACCEPTED : V851_UPGRADE_REJECTED;
+    v851_upgrade_page_pending = frame[5];
 }
 
 static uint8_t V851ProtocolServiceFirmwareTx(void)
@@ -167,25 +166,16 @@ static uint8_t V851ProtocolServiceFirmwareTx(void)
     return 0U;
 }
 
-static uint8_t V851ProtocolServiceUpgrade(uint32_t tick)
+static void V851ProtocolServiceUpgrade(uint32_t tick)
 {
-    uint8_t control_word[4] = {0x5AU, 0xA5U, 0x5AU, 0xA5U};
-
     V851ProtocolUpgradeTimeout(tick);
-    if(v851_upgrade_state != V851_UPGRADE_ACCEPTED)
+    if(v851_upgrade_page_pending != 0U)
     {
-        return 0U;
-    }
-    /* Stop application TX and let the current frame drain before Flash/reset. */
-    if((v851_upgrade_handoff == 0U) && (Uart4.TxBusy == 0U) &&
-       (Uart4.TxHead == Uart4.TxTail))
-    {
-        v851_upgrade_handoff = 1U;
+        v851_upgrade_page_pending = 0U;
         SwitchPageById(25U);
-        /* BootHandoffTask persists this command and then performs the reset. */
-        write_dgus_vp(0x0020U, control_word, 2U);
     }
-    return 1U;
+    /* V851 downloads JSON first, then writes the BOOT/reset command itself.
+     * Keep servicing UART traffic while waiting; F4 permission never resets. */
 }
 
 uint8_t V851ProtocolPeerBootReceived(void)
@@ -938,7 +928,7 @@ void V851ProtocolRequestFactoryReset(void)
     uint8_t index;
     uint8_t kept;
 
-    if((V851ProtocolFactoryResetBusy() != 0U) || (v851_upgrade_handoff != 0U))
+    if(V851ProtocolFactoryResetBusy() != 0U)
     {
         return;
     }
@@ -1356,7 +1346,7 @@ void V851ProtocolInit(void)
     v851_version_pending = 0U;
     v851_upgrade_state = V851_UPGRADE_IDLE;
     v851_upgrade_tick = tick;
-    v851_upgrade_handoff = 0U;
+    v851_upgrade_page_pending = 0U;
     V851FirmwareVersionReset();
     V851NetworkStatusReset();
 }
@@ -1367,10 +1357,7 @@ void V851ProtocolTask(void)
 
     tick = GetSysTick();
     V851NetworkStatusTask(tick);
-    if(V851ProtocolServiceUpgrade(tick) != 0U)
-    {
-        return;
-    }
+    V851ProtocolServiceUpgrade(tick);
     /* Leave one task turn idle after the final byte before local flash work. */
     if(v851_factory_reset_draining != 0U)
     {

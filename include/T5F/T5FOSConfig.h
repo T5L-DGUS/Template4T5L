@@ -134,10 +134,21 @@ typedef            long			int32_t;
 #define v851PROTOCOL_ENABLED             1
 #define v851STATE_FULL_REPORT_ENABLED    1
 
-/* V851工厂默认值：空白Flash初始化使用；已知QXY03旧标识启动时一次性迁移，其他字段保留。 */
+/* 1 = QXY测试环境，0 = QXM正式环境；也可通过编译器预定义覆盖。 */
+#ifndef v851FACTORY_TEST_ENV
+#define v851FACTORY_TEST_ENV             1
+#endif
+/* 空白Flash使用默认值；另一环境的已知标识启动时迁移，其他字段保留。 */
 #define v851FACTORY_SALES_COUNTRY        "CN"
+#if v851FACTORY_TEST_ENV == 1
+#define v851FACTORY_PRODUCT_KEY          "MCQX_QXY03"
+#define v851FACTORY_MODEL                "QXY03"
+#elif v851FACTORY_TEST_ENV == 0
 #define v851FACTORY_PRODUCT_KEY          "MCQX_QXM03"
 #define v851FACTORY_MODEL                "QXM03"
+#else
+#error v851FACTORY_TEST_ENV must be 0 or 1
+#endif
 #define v851FACTORY_HARDWARE_VERSION     "HW-V1.0"
 #define v851FACTORY_FIRMWARE_VERSION     "FW-V1.0.0"
 

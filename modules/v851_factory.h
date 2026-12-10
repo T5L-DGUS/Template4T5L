@@ -22,7 +22,8 @@
 #define V851_FACTORY_CRC_OFFSET                   254U
 #define V851_FACTORY_FIELD_MAX_BYTES              210U
 
-/* At startup, initialize blank records or migrate the exact legacy QXY03 identity. */
+/* Initialize blank records or migrate the other known QXY/QXM environment.
+ * The selected environment is controlled by v851FACTORY_TEST_ENV. */
 void V851FactoryInit(void);
 uint8_t V851FactoryReady(void);
 uint16_t V851FactoryBuildFields(uint8_t *fields, uint16_t capacity);
