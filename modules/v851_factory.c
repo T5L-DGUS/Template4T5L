@@ -112,35 +112,49 @@ void V851FactoryInit(void)
     }
     if(V851FactoryValidate() != 0U)
     {
-        v851_factory_valid = 1U;
-        return;
+        /* Migrate only the exact legacy identity, including each final NUL. */
+        if((memcmp(&v851_factory_record[V851_FACTORY_PRODUCT_OFFSET],
+                   "MCQX_QXY03", sizeof("MCQX_QXY03")) != 0) ||
+           (memcmp(&v851_factory_record[V851_FACTORY_MODEL_OFFSET],
+                   "QXY03", sizeof("QXY03")) != 0))
+        {
+            v851_factory_valid = 1U;
+            return;
+        }
+        /* These two adjacent fields occupy bytes 16..143. Preserve all others. */
+        memset(&v851_factory_record[V851_FACTORY_PRODUCT_OFFSET], 0,
+               V851_FACTORY_HARDWARE_OFFSET - V851_FACTORY_PRODUCT_OFFSET);
     }
-    /* Never replace a damaged/unknown record with new firmware defaults. */
-    blank = v851_factory_record[0];
-    if((blank != 0U) && (blank != 0xFFU))
+    else
     {
-        return;
-    }
-    for(index = 1U; index < V851_FACTORY_RECORD_BYTES; ++index)
-    {
-        if(v851_factory_record[index] != blank)
+        /* Never replace a damaged/unknown record with new firmware defaults. */
+        blank = v851_factory_record[0];
+        if((blank != 0U) && (blank != 0xFFU))
         {
             return;
         }
+        for(index = 1U; index < V851_FACTORY_RECORD_BYTES; ++index)
+        {
+            if(v851_factory_record[index] != blank)
+            {
+                return;
+            }
+        }
+
+        memset(v851_factory_record, 0, sizeof(v851_factory_record));
+        memcpy(v851_factory_record, v851_factory_header, sizeof(v851_factory_header));
+        memcpy(&v851_factory_record[V851_FACTORY_COUNTRY_OFFSET],
+               v851FACTORY_SALES_COUNTRY, sizeof(v851FACTORY_SALES_COUNTRY));
+        memcpy(&v851_factory_record[V851_FACTORY_HARDWARE_OFFSET],
+               v851FACTORY_HARDWARE_VERSION, sizeof(v851FACTORY_HARDWARE_VERSION));
+        memcpy(&v851_factory_record[V851_FACTORY_FIRMWARE_OFFSET],
+               v851FACTORY_FIRMWARE_VERSION, sizeof(v851FACTORY_FIRMWARE_VERSION));
     }
 
-    memset(v851_factory_record, 0, sizeof(v851_factory_record));
-    memcpy(v851_factory_record, v851_factory_header, sizeof(v851_factory_header));
-    memcpy(&v851_factory_record[V851_FACTORY_COUNTRY_OFFSET],
-           v851FACTORY_SALES_COUNTRY, sizeof(v851FACTORY_SALES_COUNTRY));
     memcpy(&v851_factory_record[V851_FACTORY_PRODUCT_OFFSET],
            v851FACTORY_PRODUCT_KEY, sizeof(v851FACTORY_PRODUCT_KEY));
     memcpy(&v851_factory_record[V851_FACTORY_MODEL_OFFSET],
            v851FACTORY_MODEL, sizeof(v851FACTORY_MODEL));
-    memcpy(&v851_factory_record[V851_FACTORY_HARDWARE_OFFSET],
-           v851FACTORY_HARDWARE_VERSION, sizeof(v851FACTORY_HARDWARE_VERSION));
-    memcpy(&v851_factory_record[V851_FACTORY_FIRMWARE_OFFSET],
-           v851FACTORY_FIRMWARE_VERSION, sizeof(v851FACTORY_FIRMWARE_VERSION));
     crc = crc_16(v851_factory_record, V851_FACTORY_CRC_OFFSET);
     v851_factory_record[V851_FACTORY_CRC_OFFSET] = (uint8_t)crc;
     v851_factory_record[V851_FACTORY_CRC_OFFSET + 1U] = (uint8_t)(crc >> 8);
@@ -148,9 +162,14 @@ void V851FactoryInit(void)
     {
         return;
     }
-    if(V851FactoryTransfer(flashREAD_FLAG) != 0U)
+    if((V851FactoryTransfer(flashREAD_FLAG) != 0U) &&
+       (V851FactoryValidate() != 0U) &&
+       (memcmp(&v851_factory_record[V851_FACTORY_PRODUCT_OFFSET],
+               v851FACTORY_PRODUCT_KEY, sizeof(v851FACTORY_PRODUCT_KEY)) == 0) &&
+       (memcmp(&v851_factory_record[V851_FACTORY_MODEL_OFFSET],
+               v851FACTORY_MODEL, sizeof(v851FACTORY_MODEL)) == 0))
     {
-        v851_factory_valid = V851FactoryValidate();
+        v851_factory_valid = 1U;
     }
 }
 

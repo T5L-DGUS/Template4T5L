@@ -22,7 +22,7 @@
 #define V851_FACTORY_CRC_OFFSET                   254U
 #define V851_FACTORY_FIELD_MAX_BYTES              210U
 
-/* Called at startup after DGUS initialization. Only a blank record is written. */
+/* At startup, initialize blank records or migrate the exact legacy QXY03 identity. */
 void V851FactoryInit(void);
 uint8_t V851FactoryReady(void);
 uint16_t V851FactoryBuildFields(uint8_t *fields, uint16_t capacity);
